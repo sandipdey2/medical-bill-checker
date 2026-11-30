@@ -35,7 +35,7 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | Evidently drift report | Built when `evidently` is installed |
 | KS / PSI / chi-square drift stats and confusion-matrix / Wilson / bootstrap / calibration analysis | Built |
 | LLM evaluation: extraction, flag P/R vs planted labels, grounding, safety red-team | Built (runs without a key) |
-| JSON logging + Loki / Alloy / Grafana compose stack | Built as config; **compose was not run in the dev environment (no Docker)** |
+| JSON logging + Loki / Alloy / Grafana compose stack | Built and verified on macOS Docker Desktop (2026-11-30): api, Loki, Alloy and Grafana healthy; review logs visible in the "BillCheck logs (Loki)" dashboard |
 | Telemetry: Grafana Cloud Loki review logs + metrics dashboard, OpenInference traces to Arize AX and Phoenix, LangSmith | Built, env-gated. **Verified 2026-11-30:** Grafana Cloud Loki push and read-back (10 review lines queried back) and the metrics dashboard imported into Grafana Cloud with every panel returning data, traces confirmed in Arize AX and local Phoenix. LangSmith key valid but account trace quota exhausted (429), so no LangSmith traces stored |
 | Hospital MRF warehouse, complete Medicare pricer, OCR, Azure | **Not built** (MRFs were optional; download script can still fetch an example file) |
 
@@ -166,7 +166,7 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
 - Grafana Cloud Loki: set the Loki or OTLP-gateway variables above and every review is pushed over HTTPS (works on Streamlit Cloud; no Alloy). Import `monitoring/grafana/dashboards/billcheck_metrics.json` for reviews over time, latency, LLM vs fallback rate, flags and tokens
 - Traces: `ARIZE_*` sends OpenInference spans to Arize AX; `PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006` sends them to a local Phoenix (`pip install -r requirements-observability.txt && phoenix serve`); `LANGSMITH_API_KEY` sends LangGraph runs to LangSmith. Prompts are redacted before the graph and again at export; `BILLCHECK_TRACE_CONTENT=0` hides them. Details and the 2026-11-30 verification: [ARCHITECTURE 6.1](docs/ARCHITECTURE.md#61-observability-what-is-sent-and-what-was-verified)
 - Check your setup: `python scripts/verify_observability.py --repeat 1` prints per-backend send counts (no keys, no bill text)
-- Compose stack: `docker compose -f docker-compose.monitoring.yml up -d --build --wait` (not exercised here)
+- Compose stack: `docker compose -f docker-compose.monitoring.yml up -d --build --wait` (verified on macOS Docker Desktop, 2026-11-30)
 
 ## Tests
 
