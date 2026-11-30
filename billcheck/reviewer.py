@@ -12,9 +12,37 @@ from .config import DISCLAIMER, FORBIDDEN_PHRASES, GROUNDING_FLOOR, llm_configur
 from .rag import grounding_score
 
 
+# Accept $1200.00 and $1,200.00 as the same amount. The first alternative must
+# come first so a thousands-separated figure is not parsed as the tail only
+# (e.g. "$1,200.00" must not become "200.00").
+_MONEY_RE = re.compile(
+    r"\$?\s*([0-9]{1,3}(?:,[0-9]{3})+\.\d{2}|[0-9]+\.\d{2})"
+)
+
+
+def _normalize_amount(token: str) -> str:
+    return f"{float(str(token).replace(',', '')):.2f}"
+
+
 def _amounts_in_text(text: str) -> set[str]:
-    found = set(re.findall(r"\$?\s*([0-9]+\.[0-9]{2})", text or ""))
-    return {f"{float(x):.2f}" for x in found}
+    found = _MONEY_RE.findall(text or "")
+    return {_normalize_amount(x) for x in found}
+
+
+def format_usd(value) -> str:
+    """Canonical dollar string with two cents and no thousands separators."""
+    return f"${float(value):.2f}"
+
+
+def required_amount_strings(locked: dict) -> list[str]:
+    """Centicimal amounts the letter must include (without a $ prefix)."""
+    required: list[str] = []
+    for row in locked.get("lines") or []:
+        if row.get("billed") is not None:
+            required.append(_normalize_amount(f"{float(row['billed']):.2f}"))
+    if locked.get("billed_total") is not None:
+        required.append(_normalize_amount(f"{float(locked['billed_total']):.2f}"))
+    return required
 
 
 def locked_amount_strings(locked: dict) -> list[str]:
@@ -56,12 +84,7 @@ def rule_review(letter: str, locked: dict, passages: list[dict] | None = None) -
     if forbidden_hits:
         issues.append("forbidden_phrase:" + ",".join(forbidden_hits))
 
-    required_amounts = []
-    for row in (locked.get("lines") or []):
-        if "billed" in row and row["billed"] is not None:
-            required_amounts.append(f"{float(row['billed']):.2f}")
-    if locked.get("billed_total") is not None:
-        required_amounts.append(f"{float(locked['billed_total']):.2f}")
+    required_amounts = required_amount_strings(locked)
     present = _amounts_in_text(letter)
     missing = [a for a in required_amounts if a not in present]
     if missing:

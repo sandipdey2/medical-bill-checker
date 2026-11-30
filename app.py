@@ -42,19 +42,11 @@ import streamlit as st  # noqa: E402
 
 from billcheck.agents import run_review  # noqa: E402
 from billcheck.config import DISCLAIMER, llm_configured, model_name  # noqa: E402
+from billcheck.sample import SAMPLE_BILL_TEXT  # noqa: E402
 
 st.set_page_config(page_title="BillCheck", page_icon="🧾", layout="wide")
 
-EXAMPLE = """Hospital: Riverside Demo Hospital
-Account: DEMO-1001
-Service date: 2026-03-15
-Payer: Sample Health Plan
-Code Units Charge Description as billed
-99213 1 175.00 office visit as billed
-71045 1 1200.00 chest imaging as billed
-80053 1 90.00 lab panel as billed
-36415 1 25.00 blood draw as billed
-"""
+EXAMPLE = SAMPLE_BILL_TEXT
 
 
 def _fmt_money(v):

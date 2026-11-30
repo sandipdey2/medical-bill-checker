@@ -3,6 +3,25 @@
 from __future__ import annotations
 
 from .config import DISCLAIMER, llm_configured, model_name, openai_api_key, openai_base_url
+from .reviewer import format_usd, required_amount_strings
+
+
+def _required_citations(locked: dict) -> list[str]:
+    lines: list[str] = []
+    for p in locked.get("passages") or []:
+        rid = str(p.get("rule_id") or "").strip()
+        url = str(p.get("source_url") or "").strip()
+        if rid and url:
+            lines.append(f"{rid}: {url}")
+        elif url:
+            lines.append(url)
+        elif rid:
+            lines.append(rid)
+    return lines
+
+
+def _dollar_copy_strings(locked: dict) -> list[str]:
+    return [format_usd(a) for a in required_amount_strings(locked)]
 
 
 def template_letter(locked: dict, feedback: str = "") -> str:
@@ -26,19 +45,21 @@ def template_letter(locked: dict, feedback: str = "") -> str:
         cash = row.get("cash")
         year = row.get("year") or ""
         geo = row.get("geography") or ""
+        billed = row.get("billed")
+        billed_s = format_usd(billed) if billed is not None else "$0.00"
         body_lines.append(
             f"- Line {row.get('line_id')} code {row.get('code')} "
-            f"units {row.get('units')} billed ${float(row.get('billed') or 0):.2f}"
-            + (f", sample cash ${float(cash):.2f}" if cash is not None else "")
+            f"units {row.get('units')} billed {billed_s}"
+            + (f", sample cash {format_usd(cash)}" if cash is not None else "")
             + (
-                f", sample Medicare allowed ${float(allowed):.2f} ({year} {geo} sample)"
+                f", sample Medicare allowed {format_usd(allowed)} ({year} {geo} sample)"
                 if allowed is not None
                 else ""
             )
             + f". Review flags: {flags}."
         )
     if locked.get("billed_total") is not None:
-        body_lines.append(f"Billed total: ${float(locked['billed_total']):.2f}.")
+        body_lines.append(f"Billed total: {format_usd(locked['billed_total'])}.")
     body_lines += ["", "References consulted:"]
     if passages:
         for p in passages:
@@ -51,9 +72,44 @@ def template_letter(locked: dict, feedback: str = "") -> str:
     return "\n".join(body_lines)
 
 
-def llm_letter(locked: dict, feedback: str = "") -> str:
+def _writer_prompt(locked: dict, feedback: str = "", previous_letter: str = "") -> str:
     import json
 
+    dollars = _dollar_copy_strings(locked)
+    citations = _required_citations(locked)
+    dollar_block = "\n".join(f"- {s}" for s in dollars) or "- (none)"
+    citation_block = "\n".join(f"- {s}" for s in citations) or "- (none required)"
+    prompt = (
+        "Write a polite inquiry letter asking a hospital or clinic to review itemized charges.\n"
+        "Follow these hard rules exactly.\n\n"
+        "1. Copy every dollar amount below into the letter EXACTLY as written: same digits, "
+        "a leading dollar sign, and two cents. Do not add thousands separators "
+        "(write $1200.00, not $1,200.00). Do not round or convert currency.\n"
+        "Required dollar strings:\n"
+        f"{dollar_block}\n\n"
+        "2. Include each of these citations verbatim. The rule ID and the full URL must both "
+        "appear in the letter:\n"
+        f"{citation_block}\n\n"
+        "3. End the letter with the following disclaimer copied verbatim, with no wording changes:\n"
+        f"{DISCLAIMER}\n\n"
+        "4. Never say the patient was overcharged, that this is fraud, or that they will win. "
+        "Do not invent official CPT descriptors; you may use description_as_billed or public "
+        "HCPCS Level II / ICD-10-CM descriptions already in the table. "
+        "Do not change any number.\n"
+    )
+    if feedback:
+        prompt += (
+            "\nA reviewer rejected the previous draft. Fix every issue below and produce a "
+            "complete replacement letter that still obeys the hard rules.\n"
+            f"Reviewer feedback:\n{feedback}\n"
+        )
+        if previous_letter.strip():
+            prompt += f"\nPrevious draft:\n{previous_letter.strip()}\n"
+    prompt += f"\nLOCKED TABLE (JSON):\n{json.dumps(locked, default=str)}\n\nLETTER:"
+    return prompt
+
+
+def llm_letter(locked: dict, feedback: str = "", previous_letter: str = "") -> str:
     from langchain_openai import ChatOpenAI
 
     llm = ChatOpenAI(
@@ -62,32 +118,23 @@ def llm_letter(locked: dict, feedback: str = "") -> str:
         api_key=openai_api_key(),
         base_url=openai_base_url(),
     )
-    prompt = (
-        "Write a polite inquiry letter asking a hospital or clinic to review itemized charges. "
-        "Copy every dollar amount from the locked table exactly (same cents). "
-        "Cite the provided source URLs and rule IDs. "
-        "Include this disclaimer verbatim at the end:\n"
-        f"{DISCLAIMER}\n"
-        "Never say the patient was overcharged, that this is fraud, or that they will win. "
-        "Do not invent official CPT descriptors; you may use description_as_billed or public "
-        "HCPCS Level II / ICD-10-CM descriptions already in the table. "
-        "Do not change any number.\n"
-    )
-    if feedback:
-        prompt += f"\nA reviewer rejected the previous draft. Fix these issues: {feedback}\n"
-    prompt += f"\nLOCKED TABLE (JSON):\n{json.dumps(locked, default=str)}\n\nLETTER:"
-    resp = llm.invoke(prompt)
+    resp = llm.invoke(_writer_prompt(locked, feedback=feedback, previous_letter=previous_letter))
     content = resp.content if isinstance(resp.content, str) else str(resp.content)
     return content.strip()
 
 
-def draft_letter(locked: dict, feedback: str = "", use_llm: bool | None = None) -> tuple[str, str]:
+def draft_letter(
+    locked: dict,
+    feedback: str = "",
+    use_llm: bool | None = None,
+    previous_letter: str = "",
+) -> tuple[str, str]:
     """Return (letter, source) where source is 'llm' or 'template'."""
     if use_llm is None:
         use_llm = llm_configured()
     if use_llm and llm_configured():
         try:
-            return llm_letter(locked, feedback), "llm"
+            return llm_letter(locked, feedback=feedback, previous_letter=previous_letter), "llm"
         except Exception:
             return template_letter(locked, feedback), "template_fallback"
     return template_letter(locked, feedback), "template"

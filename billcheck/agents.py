@@ -177,7 +177,14 @@ def _build_locked(state: BillState) -> dict:
 
 def writer_agent(state: BillState) -> dict[str, Any]:
     locked = _build_locked(state)
-    letter, source = draft_letter(locked, feedback=state.get("feedback") or "", use_llm=state.get("use_llm"))
+    feedback = state.get("feedback") or ""
+    previous = (state.get("letter") or "") if feedback else ""
+    letter, source = draft_letter(
+        locked,
+        feedback=feedback,
+        use_llm=state.get("use_llm"),
+        previous_letter=previous,
+    )
     return {"locked": locked, "letter": letter, "letter_source": source}
 
 
