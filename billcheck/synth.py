@@ -16,7 +16,6 @@ import numpy as np
 
 from .extract import Bill, LineItem
 from .paths import samples_dir
-from .rates import load_rates
 
 # Codes used as identifiers only (no official CPT descriptors in this file).
 _DEMO_CODES = (
@@ -83,8 +82,18 @@ def _line(code: str, units: float, charge: float, line_id: str) -> LineItem:
     )
 
 
+def _sample_rates():
+    """Synthetic-bill generator uses the sample rate table, not the CMS extract."""
+    import pandas as pd
+
+    path = samples_dir() / "rates.csv"
+    df = pd.read_csv(path, comment="#")
+    df["code"] = df["code"].astype(str).str.strip().str.upper()
+    return df
+
+
 def _allowed(code: str, hospital: str) -> float:
-    rates = load_rates()
+    rates = _sample_rates()
     hit = rates[(rates["code"] == code) & (rates["hospital_name"] == hospital)]
     if hit.empty:
         hit = rates[rates["code"] == code]
@@ -94,7 +103,7 @@ def _allowed(code: str, hospital: str) -> float:
 
 
 def _cash(code: str, hospital: str) -> float:
-    rates = load_rates()
+    rates = _sample_rates()
     hit = rates[(rates["code"] == code) & (rates["hospital_name"] == hospital)]
     if hit.empty:
         hit = rates[rates["code"] == code]
@@ -139,12 +148,13 @@ def generate_one(issue: str, seed: int, index: int) -> PlantedBill:
         lines.append(_line(code, 1, charge, "L2"))
         planted.append("L2")
     elif issue == "ptp":
-        # illustrative sample pair 80053 + 36415
+        # Official practitioner PTP pair (code numbers only): panel + component.
         lines.append(_line("80053", 1, _cash("80053", hospital), "L2"))
-        lines.append(_line("36415", 1, _cash("36415", hospital), "L3"))
+        lines.append(_line("82040", 1, _cash("82040", hospital) or 25.0, "L3"))
         planted.append("L3")
     elif issue == "mue":
-        lines.append(_line("J1100", 40, _cash("J1100", hospital) * 40, "L2"))
+        # Official J1100 practitioner MUE is 120; plant a clear overflow.
+        lines.append(_line("J1100", 200, (_cash("J1100", hospital) or 10.0) * 200, "L2"))
         planted.append("L2")
     elif issue == "duplicate":
         code = "99213"
@@ -185,22 +195,32 @@ def generate_bills(n: int = 40, seed: int = 42) -> list[PlantedBill]:
 
 
 def make_classifier_training_set(n: int = 400, seed: int = 42):
-    """Build (X, y) from synthetic bills run through the rule engine."""
-    from .classifier import features_from_rule_row
-    from .rules import evaluate_bill, load_mue
+    """Tiny synthetic feature matrix for unit tests of the sklearn pipeline.
 
-    bills = generate_bills(n=n, seed=seed)
-    X, y = [], []
-    mue_map = {str(r["code"]): float(r["mue"]) for _, r in load_mue().iterrows()}
-    for item in bills:
-        bill = Bill.model_validate(item.bill)
-        result = evaluate_bill(bill)
-        ptp_ids = {h["line_id"] for h in result["ptp"]}
-        dup_ids = {h["line_id"] for h in result["duplicates"]}
-        for row in result["line_results"]:
-            X.append(features_from_rule_row(row, ptp_ids, mue_map, dup_ids))
-            y.append(1 if row["flagged"] else 0)
-    return np.asarray(X, dtype=float), np.asarray(y, dtype=int)
+    This is not the training set used by `billcheck.mlops.prepare` / `train`.
+    The real task uses CMS 2023 features and 2024 markup-outlier labels.
+    """
+    from .classifier import FEATURE_NAMES
+
+    rng = np.random.default_rng(seed)
+    lag = rng.lognormal(mean=0.3, sigma=0.4, size=n)
+    X = np.column_stack(
+        [
+            rng.normal(5.5, 1.0, n),
+            rng.normal(3.0, 0.8, n),
+            rng.normal(4.5, 1.0, n),
+            rng.uniform(0.4, 1.0, n),
+            rng.integers(0, 2, n).astype(float),
+            rng.integers(0, 2, n).astype(float),
+            rng.integers(0, 2, n).astype(float),
+            rng.normal(8.0, 1.2, n),
+            lag,
+        ]
+    )
+    assert X.shape[1] == len(FEATURE_NAMES)
+    # Correlated with lag_ratio the same way a lagged markup predicts a later outlier.
+    y = (lag > np.quantile(lag, 0.85)).astype(int)
+    return X, y
 
 
 class MLPGAN:

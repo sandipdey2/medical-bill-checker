@@ -1,0 +1,7 @@
+*
+!.gitignore
+!*.dvc
+!ncci/
+!ncci/**
+ncci/*
+!ncci/*.dvc

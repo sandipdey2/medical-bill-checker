@@ -60,12 +60,7 @@ def compiled_spec() -> dict:
         {"source": e.source, "target": e.target, "conditional": bool(e.conditional)}
         for e in graph.edges
     )
-    specialists = tuple(
-        n
-        for n in nodes
-        if any(e.source == "planner" and e.target == n and not e.conditional for e in graph.edges)
-        and any(e.source == n and e.target == "writer" and not e.conditional for e in graph.edges)
-    )
+    specialists = tuple(n for n in DOC_NODES if n in nodes and n in SPECIALIST_NODES)
     return {
         "nodes": nodes,
         "edges": edges,
@@ -97,11 +92,15 @@ def mermaid_from_graph() -> str:
         "  safety_guard -.->|blocked / _route_safety| finalize",
         "  safety_guard -.->|passed / _route_safety| planner",
     ]
-    for name in spec["specialists"]:
-        lines.append(f"  planner --> {name}")
-        lines.append(f"  {name} --> writer")
+    skip_pair = {("__start__", "safety_guard"), ("finalize", "__end__")}
+    for e in spec["edges"]:
+        if e["conditional"]:
+            continue
+        pair = (e["source"], e["target"])
+        if pair in skip_pair or e["source"] in {"__start__", "__end__"} or e["target"] in {"__start__", "__end__"}:
+            continue
+        lines.append(f'  {e["source"]} --> {e["target"]}')
     lines += [
-        "  writer --> reviewer",
         f"  reviewer -.->|status = revise, under MAX_REVISIONS={spec['max_revisions']} / _route_review| writer",
         "  reviewer -.->|accepted or human_review / _route_review| finalize",
         "  finalize --> __end__([END])",

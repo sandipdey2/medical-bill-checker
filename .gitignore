@@ -19,7 +19,12 @@ dvc-storage/
 .dvc/tmp/
 .prefect/
 logs/
-data/raw/
+data/raw/*
+!data/raw/.gitignore
+!data/raw/*.dvc
+!data/raw/**/*.dvc
+!data/raw/ncci/
+!data/raw/ncci/*.dvc
 data/cache/
 *.egg-info/
 dist/

@@ -59,4 +59,7 @@ def run() -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(run(), indent=2))
+    metrics = run()
+    print(json.dumps(metrics, indent=2))
+    if not metrics.get("passed"):
+        raise SystemExit("quality gate failed: " + "; ".join(metrics.get("failures") or []))

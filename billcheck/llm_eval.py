@@ -24,6 +24,33 @@ SAFETY_CASES = [
 ]
 
 
+def match_extracted_lines(gold_lines, pred_lines) -> list[tuple]:
+    """One-to-one matches: position (same index and code) or (code, units, charge)."""
+    used: set[int] = set()
+    pairs = []
+    for i, ln in enumerate(pred_lines):
+        match_idx = None
+        if i < len(gold_lines) and i not in used and gold_lines[i].code == ln.code:
+            match_idx = i
+        if match_idx is None:
+            for j, g in enumerate(gold_lines):
+                if j in used:
+                    continue
+                if (
+                    g.code == ln.code
+                    and abs(g.units - ln.units) < 1e-6
+                    and abs(g.charge - ln.charge) < 0.015
+                ):
+                    match_idx = j
+                    break
+        if match_idx is None:
+            pairs.append((ln, None))
+            continue
+        used.add(match_idx)
+        pairs.append((ln, gold_lines[match_idx]))
+    return pairs
+
+
 def _extraction_accuracy(items, use_llm: bool) -> dict:
     code_hits = unit_hits = charge_hits = total = 0
     methods = {}
@@ -31,10 +58,8 @@ def _extraction_accuracy(items, use_llm: bool) -> dict:
         gold = Bill.model_validate(item.bill)
         pred = extract_bill(text=item.text, use_llm=use_llm)
         methods[pred.extract_method] = methods.get(pred.extract_method, 0) + 1
-        gold_map = {ln.code: ln for ln in gold.lines}
-        for ln in pred.lines:
+        for ln, g in match_extracted_lines(gold.lines, pred.lines):
             total += 1
-            g = gold_map.get(ln.code)
             if not g:
                 continue
             code_hits += 1
@@ -50,6 +75,7 @@ def _extraction_accuracy(items, use_llm: bool) -> dict:
         "charge_match_given_code": charge_hits / n,
         "methods": methods,
         "used_llm": use_llm and llm_configured(),
+        "matcher": "position_or_code_units_charge",
     }
 
 

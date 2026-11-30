@@ -47,3 +47,93 @@ def test_pdf_path_falls_back_to_empty_or_text(tmp_path, sample_bill_text):
     writer.write(pdf)
     bill = extract_bill(pdf_path=pdf, use_llm=False)
     assert bill.extract_method in {"regex", "empty"}
+
+
+
+PLANTED_PHI = (
+    "Jane Secret",
+    "123 Main Street",
+    "01/02/1980",
+    "99887766",
+    "415-555-0100",
+    "jane.secret@example.com",
+    "ACC-999XYZ",
+)
+
+PHI_BILL = (
+    "Riverside Demo Hospital\n"
+    "Patient: Jane Secret\n"
+    "Address: 123 Main Street\n"
+    "DOB: 01/02/1980\n"
+    "MRN: 99887766\n"
+    "Phone: 415-555-0100\n"
+    "Email: jane.secret@example.com\n"
+    "Account: ACC-999XYZ\n"
+    "State: CA\n"
+    "99213  1  175.00  office visit\n"
+)
+
+
+def test_extract_bill_llm_input_has_no_planted_phi(monkeypatch):
+    captured = {}
+
+    def fake_llm(source):
+        captured["source"] = source
+        raise ValueError("force regex fallback")
+
+    monkeypatch.setattr("billcheck.extract._extract_llm", fake_llm)
+    monkeypatch.setattr("billcheck.extract.llm_configured", lambda: True)
+    bill = extract_bill(text=PHI_BILL, use_llm=True)
+    assert "source" in captured
+    for token in PLANTED_PHI:
+        assert token not in captured["source"], token
+    assert bill.lines
+
+
+def test_extract_prefers_provided_text_over_raw_pdf(tmp_path, monkeypatch):
+    pdf = tmp_path / "raw.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.write(pdf)
+    captured = {}
+
+    def fake_llm(source):
+        captured["source"] = source
+        raise ValueError("force regex fallback")
+
+    called = {"pdf": False}
+
+    def fake_pdf(path):
+        called["pdf"] = True
+        return "Patient: Jane Secret\n99213 1 175.00"
+
+    monkeypatch.setattr("billcheck.extract.read_pdf_text", fake_pdf)
+    monkeypatch.setattr("billcheck.extract._extract_llm", fake_llm)
+    monkeypatch.setattr("billcheck.extract.llm_configured", lambda: True)
+    # When text is provided, the raw PDF must not be re-read.
+    bill = extract_bill(text="99213  1  175.00 office visit", pdf_path=pdf, use_llm=True)
+    assert called["pdf"] is False
+    assert "source" in captured
+    assert "Jane Secret" not in captured["source"]
+    assert bill.lines
+
+
+
+def test_pdf_only_path_is_redacted_before_llm(tmp_path, monkeypatch):
+    pdf = tmp_path / "phi.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.write(pdf)
+    captured = {}
+
+    def fake_llm(source):
+        captured["source"] = source
+        raise ValueError("force regex fallback")
+
+    monkeypatch.setattr("billcheck.extract.read_pdf_text", lambda path: PHI_BILL)
+    monkeypatch.setattr("billcheck.extract._extract_llm", fake_llm)
+    monkeypatch.setattr("billcheck.extract.llm_configured", lambda: True)
+    extract_bill(pdf_path=pdf, use_llm=True)
+    assert "source" in captured
+    for token in PLANTED_PHI:
+        assert token not in captured["source"], token

@@ -57,6 +57,7 @@ class Bill(BaseModel):
     service_date: str = ""
     payer_name: str = ""
     plan_name: str = ""
+    state: str = ""
     good_faith_estimate: float | None = None
     lines: list[LineItem] = Field(default_factory=list)
     extract_method: str = "regex"
@@ -86,6 +87,9 @@ def read_pdf_text(path: str | Path) -> str:
 
 
 def extract_text_from_source(text: str | None = None, pdf_path: str | Path | None = None) -> str:
+    """Prefer already-extracted (and possibly redacted) text. Only read the PDF if no text was given."""
+    if text and str(text).strip():
+        return text
     if pdf_path:
         return read_pdf_text(pdf_path)
     return text or ""
@@ -102,6 +106,7 @@ def extract_regex(text: str) -> Bill:
     bill_id = "regex-bill"
     service_date = ""
     payer = ""
+    state = ""
     gfe = None
     for raw in text.splitlines():
         s = raw.strip()
@@ -119,6 +124,9 @@ def extract_regex(text: str) -> Bill:
             continue
         if low.startswith("payer:") or low.startswith("insurance:"):
             payer = s.split(":", 1)[1].strip()
+            continue
+        if low.startswith("state:") or low.startswith("provider state:") or low.startswith("geo:"):
+            state = s.split(":", 1)[1].strip()
             continue
         if "good faith" in low or low.startswith("gfe:"):
             m = MONEY_RE.search(s)
@@ -162,6 +170,7 @@ def extract_regex(text: str) -> Bill:
         hospital_name=hospital,
         service_date=service_date,
         payer_name=payer,
+        state=state,
         good_faith_estimate=gfe,
         lines=lines_out,
         extract_method="regex",
@@ -207,6 +216,11 @@ def extract_bill(text: str | None = None, pdf_path: str | Path | None = None, us
     source = extract_text_from_source(text, pdf_path)
     if not source.strip():
         return Bill(extract_method="empty")
+    from .safety import redact
+
+    # Always redact before any LLM call. Regex parsing also uses the redacted text
+    # so a PDF upload cannot leak raw PHI by re-reading the file.
+    source = redact(source)
     if use_llm is None:
         use_llm = llm_configured()
     if use_llm and llm_configured():

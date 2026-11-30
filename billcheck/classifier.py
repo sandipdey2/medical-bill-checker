@@ -1,7 +1,13 @@
-"""P3-style StandardScaler + LogisticRegression that predicts whether a line would be flagged.
+"""P3-style StandardScaler + LogisticRegression for a real-data markup-outlier task.
 
-The displayed flag in the app is still the rule engine result. This model is a secondary score
-and an evaluation baseline, trained on synthetic labeled lines.
+The label is whether a 2024 CMS (state, code, place-of-service) row has a
+submitted-to-allowed ratio above the train-state 90th percentile for that code.
+Features come from the prior year (2023): utilization, setting, and the 2023
+submitted-to-allowed ratio (`lag_ratio`). `lag_ratio` is last year's markup, not
+the 2024 label. Features never include 2024 submitted, allowed, paid, or ratio
+values, so they do not trivially encode the label. The displayed bill-line flag
+in the app is still the rule-engine result; this model may attach a secondary
+probability when a prior-year row exists for the code and state.
 """
 
 from __future__ import annotations
@@ -18,13 +24,15 @@ from .config import SEED, params_section
 from .paths import models_dir
 
 FEATURE_NAMES = (
-    "billed_to_allowed",
-    "billed_to_cash",
-    "robust_z",
-    "units",
-    "mue_ratio",
-    "ptp_hit",
-    "duplicate_hit",
+    "log_tot_services",
+    "log_tot_providers",
+    "log_tot_benes",
+    "bene_day_share",
+    "place_facility",
+    "drug_flag",
+    "is_hcpcs_ii",
+    "log_national_services",
+    "lag_ratio",
 )
 
 MODEL_NAME = "flag_classifier.joblib"
@@ -51,31 +59,61 @@ def build_pipeline(C: float | None = None) -> Pipeline:
     )
 
 
-def features_from_rule_row(row: dict, ptp_ids: set[str] | None = None,
-                           mue_map: dict[str, float] | None = None,
-                           dup_ids: set[str] | None = None) -> list[float]:
-    ratios = row.get("ratios") or {}
-    stats = row.get("stats") or {}
-    billed_to_allowed = ratios.get("billed_to_allowed") or 0.0
-    billed_to_cash = ratios.get("billed_to_cash") or 0.0
-    robust_z = stats.get("robust_z_vs_submitted") or stats.get("robust_z") or 0.0
-    units = float(row.get("units") or 1.0)
-    cap = None
-    if mue_map is not None:
-        cap = mue_map.get(str(row.get("code") or "").upper())
-    mue_ratio = (units / cap) if cap else 0.0
-    line_id = row.get("line_id")
-    ptp_hit = 1.0 if (ptp_ids and line_id in ptp_ids) or "PTP" in (row.get("flags") or []) else 0.0
-    dup_hit = 1.0 if (dup_ids and line_id in dup_ids) or "DUPLICATE" in (row.get("flags") or []) else 0.0
+def features_from_cms_row(row: dict, national_services: float | None = None) -> list[float]:
+    """Prior-year utilization, setting, and explicit lag_ratio.
+
+    `lag_ratio` is read only from the `lag_ratio` field. Contemporaneous
+    submitted/allowed columns are ignored so a same-year rate row cannot
+    leak the label into the features.
+    """
+    import math
+
+    def _log1p(v):
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return 0.0
+        if x < 0 or x != x:  # NaN
+            return 0.0
+        return math.log1p(x)
+
+    def _lag_ratio(row):
+        if "lag_ratio" not in row or row.get("lag_ratio") is None:
+            return 0.0
+        try:
+            x = float(row["lag_ratio"])
+            return x if x == x and x >= 0 else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    tot_s = row.get("tot_services")
+    tot_b = row.get("tot_benes")
+    tot_p = row.get("tot_providers")
+    day = row.get("tot_bene_day_services")
+    try:
+        share = float(day) / float(tot_s) if tot_s and float(tot_s) else 0.0
+    except (TypeError, ValueError, ZeroDivisionError):
+        share = 0.0
+    pos = str(row.get("place_of_service") or "").upper()
+    drug = 1.0 if str(row.get("drug_ind") or "").upper() in {"Y", "1", "TRUE"} else 0.0
+    code = str(row.get("code") or "")
+    is_hcpcs = 1.0 if code[:1].isalpha() else 0.0
     return [
-        float(billed_to_allowed),
-        float(billed_to_cash),
-        float(robust_z),
-        float(units),
-        float(mue_ratio),
-        float(ptp_hit),
-        float(dup_hit),
+        _log1p(tot_s),
+        _log1p(tot_p),
+        _log1p(tot_b),
+        float(share) if share == share else 0.0,
+        1.0 if pos == "F" else 0.0,
+        drug,
+        is_hcpcs,
+        _log1p(national_services if national_services is not None else row.get("national_tot_services")),
+        _lag_ratio(row),
     ]
+
+
+# Backward-compatible alias used by older tests/helpers.
+def features_from_rule_row(row: dict, *args, **kwargs) -> list[float]:
+    return features_from_cms_row(row)
 
 
 def default_model_path() -> Path:
@@ -106,28 +144,78 @@ def predict_proba(pipe: Pipeline, X) -> np.ndarray:
     return pipe.predict_proba(np.asarray(X, dtype=float))[:, 1]
 
 
-def score_rows(rule_result: dict, pipe: Pipeline | None = None) -> list[dict]:
-    """Add a flag_probability to each line result. Trains a tiny fallback model if none is saved."""
+def _prior_year_feature_row(geo23, code: str, state: str) -> dict | None:
+    """Build a 2023 feature row, including lag_ratio from 2023 charges only."""
+    from .rates import normalize_state
+
+    sub = geo23[geo23["code"] == code]
+    if sub.empty:
+        return None
+    state_name = normalize_state(state) if state else ""
+    row = None
+    if state_name:
+        hit = sub[sub["geo_desc"] == state_name]
+        if not hit.empty:
+            row = hit.sort_values("tot_services", ascending=False).iloc[0]
+    if row is None:
+        nat = sub[sub["geo_lvl"] == "National"]
+        if nat.empty:
+            return None
+        row = nat.sort_values("tot_services", ascending=False).iloc[0]
+    lag = 0.0
+    try:
+        allowed = float(row["medicare_avg_allowed"])
+        submitted = float(row["medicare_avg_submitted"])
+        if allowed > 0:
+            lag = submitted / allowed
+    except (TypeError, ValueError, KeyError):
+        lag = 0.0
+    nat = geo23[(geo23["code"] == code) & (geo23["geo_lvl"] == "National")]
+    pos = str(row.get("place_of_service") or "")
+    if pos and not nat.empty:
+        npos = nat[nat["place_of_service"] == pos]
+        if not npos.empty:
+            nat = npos
+    nat_svc = None
+    if not nat.empty and "tot_services" in nat.columns:
+        try:
+            nat_svc = float(nat.iloc[0]["tot_services"])
+        except (TypeError, ValueError):
+            nat_svc = None
+    return {
+        "code": code,
+        "tot_services": row.get("tot_services"),
+        "tot_providers": row.get("tot_providers"),
+        "tot_benes": row.get("tot_benes"),
+        "tot_bene_day_services": row.get("tot_bene_day_services"),
+        "drug_ind": row.get("drug_ind"),
+        "place_of_service": row.get("place_of_service"),
+        "national_tot_services": nat_svc,
+        "lag_ratio": lag,
+    }
+
+
+def score_rows(rule_result: dict, pipe: Pipeline | None = None, state: str = "") -> list[dict]:
+    """Attach flag_probability from the 2023-feature / 2024-label model when a prior-year row exists."""
+    from .cms_data import extract_available, load_geo
+
     pipe = pipe or load_model()
     rows = rule_result.get("line_results") or []
     if not rows:
         return []
-    ptp_ids = {h["line_id"] for h in rule_result.get("ptp") or []}
-    dup_ids = {h["line_id"] for h in rule_result.get("duplicates") or []}
-    from .rules import load_mue
+    if pipe is None or not extract_available():
+        return [dict(r, flag_probability=None) for r in rows]
 
-    mue_map = {str(r["code"]): float(r["mue"]) for _, r in load_mue().iterrows()}
-    X = np.asarray([features_from_rule_row(r, ptp_ids, mue_map, dup_ids) for r in rows], dtype=float)
-    if pipe is None:
-        # last-resort: a model trained on a tiny synthetic set so the app never crashes
-        from .synth import make_classifier_training_set
-
-        Xt, yt = make_classifier_training_set(n=200, seed=SEED)
-        pipe = train(Xt, yt)
-    proba = predict_proba(pipe, X)
+    geo23 = load_geo(year=2023)
     out = []
-    for row, p in zip(rows, proba):
+    for row in rows:
         item = dict(row)
-        item["flag_probability"] = float(p)
+        code = str(row.get("code") or "")
+        feat_row = _prior_year_feature_row(geo23, code, state)
+        if feat_row is None:
+            item["flag_probability"] = None
+        else:
+            feats = features_from_cms_row(feat_row)
+            item["flag_probability"] = float(predict_proba(pipe, [feats])[0])
         out.append(item)
     return out

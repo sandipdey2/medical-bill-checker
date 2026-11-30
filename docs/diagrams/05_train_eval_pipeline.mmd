@@ -1,25 +1,29 @@
-%% Flag-classifier training and evaluation as implemented in billcheck/mlops and DVC stages.
+%% Markup-outlier training and evaluation on real CMS geography rows.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TD
-  SYN["generate_bills n=80, seed=42\nplanted issues plus template bills"]
-  RULES["evaluate_bill on each synthetic bill\ny = 1 if the line is rule-flagged"]
-  FEAT["Features FEATURE_NAMES:\nbilled_to_allowed, billed_to_cash,\nrobust_z, units, mue_ratio,\nptp_hit, duplicate_hit"]
-  SPLIT["train_test_split test_size=0.25\nstratify y, random_state=42"]
-  GRID["C grid 0.25, 1.0, 4.0\nclass_weight=balanced, max_iter=1000"]
-  THR["Threshold chosen on the training set:\nhighest F1 among recall >= 0.80\nelse max F1; default 0.5 if unused"]
-  BEST["Winner by test F1, then recall, then ROC-AUC\nsaved to flag_classifier.joblib\nthreshold and C in flag_classifier_meta.json"]
-  GATE["Quality gate on the held-out set:\nprecision >= 0.70, recall >= 0.80,\nROC-AUC >= 0.80"]
-  CMA["cm_analysis: confusion matrix,\nWilson intervals, 1000-bootstrap CIs,\nECE with 8 bins, optional ROC/PR/calibration plots"]
-  DRIFT["drift_stats: KS, PSI 8 quantile bins,\nchi-square, BH adjustment;\nmoderate PSI is a watch unless a\ncorrected test agrees. Evidently optional."]
-  EVAL["llm_eval: regex or LLM extraction accuracy,\nflag P/R vs planted line ids,\ngrounding, safety red-team cases"]
-  PREF["Optional Prefect flow billcheck-mlops-pipeline\nsame order, retries=2 every 10s,\nno retry on QualityGateError"]
+  GEO24["CMS geo 2024 state rows\nlabel year"]
+  GEO23["CMS geo 2023 overlapping rows\nfeature year, including lag_ratio"]
+  JOIN["Inner join on state, code, POS"]
+  SPLIT["Hold out states, stratified by census region\ntest_size 0.25, seed 42"]
+  P90["p90 of 2024 submitted/allowed\nby code, training states only\nmin 10 train states"]
+  Y["y = 2024 ratio > train-state p90"]
+  FEAT["Features FEATURE_NAMES:\n2023 log services/providers/benes,\nbene_day_share, place_facility,\ndrug_flag, is_hcpcs_ii,\nlog_national_services, lag_ratio"]
+  GRID["C grid 0.25, 1.0, 4.0\nGroupKFold by state on train only"]
+  THR["Threshold chosen on the training set:\nhighest F1 among recall >= 0.80\nelse max F1"]
+  BEST["Winner by train GroupKFold ROC-AUC\nsaved to flag_classifier.joblib"]
+  GATE["Quality gate on held-out states:\nprecision >= 0.12, recall >= 0.80,\nROC-AUC >= 0.80"]
+  CMA["cm_analysis: confusion matrix,\nWilson intervals, 1000-bootstrap CIs,\nECE with 8 bins, optional plots"]
+  WELCH["welch_stats: Welch t-test of log services\nfor y=1 vs y=0, not the label ratio"]
+  DRIFT["drift_stats: 2023 vs 2024 CMS geo\non overlapping keys; PSI first,\nlarge-n KS may be significant"]
+  EVAL["llm_eval: synthetic bills only\nextraction, planted-flag P/R,\ngrounding, safety red-team"]
 
-  SYN --> RULES --> FEAT --> SPLIT --> GRID --> THR --> BEST
+  GEO24 --> JOIN
+  GEO23 --> JOIN
+  JOIN --> SPLIT
+  SPLIT --> P90 --> Y --> FEAT --> GRID --> THR --> BEST
   BEST --> GATE
   BEST --> CMA
-  SPLIT --> DRIFT
+  BEST --> WELCH
+  GEO23 --> DRIFT
+  GEO24 --> DRIFT
   BEST --> EVAL
-  GATE --> PREF
-  CMA --> PREF
-  DRIFT --> PREF
-  EVAL --> PREF

@@ -1,6 +1,7 @@
 """Canonical prefilled sample bill used by the Streamlit app and live tests."""
 
 SAMPLE_BILL_TEXT = """Hospital: Riverside Demo Hospital
+State: CA
 Account: DEMO-1001
 Service date: 2026-03-15
 Payer: Sample Health Plan

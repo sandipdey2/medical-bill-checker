@@ -1,4 +1,4 @@
-%% System context for BillCheck. Runtime uses committed samples, not a live CMS feed.
+%% System context for BillCheck. Runtime uses the committed CMS / NCCI extract plus sample passages.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TB
   subgraph users["Users"]
@@ -15,12 +15,13 @@ flowchart TB
   RR["billcheck.agents.run_review"]
   G["LangGraph workflow"]
   LLM["gpt-4o-mini\nonly when OPENAI_API_KEY is set"]
-  SAMPLES[("data/samples\nrates, illustrative NCCI,\nHCPCS II / ICD-10-CM,\nbilling-rule passages")]
+  EXTRACT[("data/processed\nCMS geo rates 2023/2024\nNCCI practitioner PTP/MUE")]
+  SAMPLES[("data/samples\nHCPCS II / ICD-10-CM samples,\nbilling-rule passages,\nsynthetic bills for e2e tests")]
   MODEL[("models/flag_classifier.joblib")]
+  DL["scripts/download_data.py\ngeo CSVs + NCCI zips to data/raw"]
 
   subgraph planned["Planned / not built"]
-    CMS["Official CMS PUF / hospital MRF warehouse"]
-    DL["scripts/download_data.py\ncatalog + optional download to data/raw"]
+    MRF["Hospital MRF warehouse\n(optional, not built)"]
   end
 
   P --> ST
@@ -33,6 +34,8 @@ flowchart TB
   API --> RR
   RR --> G
   G -->|"extract and letter, key present"| LLM
+  G --> EXTRACT
   G --> SAMPLES
   G --> MODEL
-  DL -.->|"optional, gitignored, not a runtime dependency"| CMS
+  DL --> EXTRACT
+  DL -.->|"optional, not used by the app"| MRF

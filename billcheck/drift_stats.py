@@ -71,12 +71,14 @@ def compare_numeric(ref: pd.DataFrame, cur: pd.DataFrame, columns: list[str], n_
         for r, p in zip(rows, adj):
             r["ks_p_bh"] = p
             r["ks_significant"] = p < alpha
-            if r["psi_band"] == "watch" and not r["ks_significant"]:
-                r["decision"] = "watch"
-            elif r["psi_band"] == "alert" or r["ks_significant"]:
-                r["decision"] = "alert" if r["psi_band"] == "alert" and r["ks_significant"] else "watch"
-            else:
+            # With hundreds of thousands of CMS rows, KS can be significant for
+            # tiny shifts. PSI is the practical effect-size; a stable PSI stays stable.
+            if r["psi_band"] == "stable":
                 r["decision"] = "stable"
+            elif r["psi_band"] == "alert" and r["ks_significant"]:
+                r["decision"] = "alert"
+            else:
+                r["decision"] = "watch"
     return {"numeric": rows}
 
 
@@ -90,25 +92,66 @@ def compare_categorical(ref: pd.Series, cur: pd.Series) -> dict:
     return {"chi2": float(chi2), "p_value": float(p), "dof": int(dof), "levels": levels}
 
 
+def _yoy_frames():
+    """Align 2023 and 2024 CMS rows on (state, code, place of service)."""
+    from billcheck.cms_data import GEO_2023, GEO_2024
+    from billcheck.paths import processed_dir as pdir
+
+    p23 = pdir() / GEO_2023
+    p24 = pdir() / GEO_2024
+    if not (p23.is_file() and p24.is_file()):
+        return None, None
+    a = pd.read_parquet(p23)
+    b = pd.read_parquet(p24)
+    keys = ["geo_desc", "code", "place_of_service"]
+    if "geo_lvl" in a.columns:
+        a = a[a["geo_lvl"] == "State"] if "geo_lvl" in a.columns else a
+    if "geo_lvl" in b.columns:
+        b = b[b["geo_lvl"] == "State"]
+    a = a.copy()
+    b = b.copy()
+    a["ratio"] = np.where(pd.to_numeric(a["medicare_avg_allowed"], errors="coerce") > 0,
+                          pd.to_numeric(a["medicare_avg_submitted"], errors="coerce") / pd.to_numeric(a["medicare_avg_allowed"], errors="coerce"),
+                          np.nan)
+    b["ratio"] = np.where(pd.to_numeric(b["medicare_avg_allowed"], errors="coerce") > 0,
+                          pd.to_numeric(b["medicare_avg_submitted"], errors="coerce") / pd.to_numeric(b["medicare_avg_allowed"], errors="coerce"),
+                          np.nan)
+    merged_index = a[keys].merge(b[keys], on=keys, how="inner")
+    a = a.merge(merged_index, on=keys, how="inner")
+    b = b.merge(merged_index, on=keys, how="inner")
+    return a, b
+
+
 def run() -> dict:
     from billcheck.mlops.common import processed_dir, write_json
 
     cfg = params_section("drift_stats")
-    ref = pd.read_parquet(processed_dir() / "train.parquet")
-    cur = pd.read_parquet(processed_dir() / "test.parquet")
-    report = compare_numeric(
-        ref,
-        cur,
-        list(FEATURE_NAMES),
+    kwargs = dict(
         n_bins=int(cfg.get("n_bins") or 8),
         eps=float(cfg.get("epsilon") or 1e-4),
         psi_stable=float(cfg.get("psi_stable_max") or 0.10),
         psi_major=float(cfg.get("psi_major_min") or 0.25),
         alpha=float(cfg.get("alpha") or 0.05),
     )
-    report["code_chi2"] = compare_categorical(ref.get("code", pd.Series(dtype=str)), cur.get("code", pd.Series(dtype=str)))
-    report["n_reference"] = int(len(ref))
-    report["n_current"] = int(len(cur))
+    report: dict = {"comparison": "cms_geo_2023_vs_2024"}
+    ref, cur = _yoy_frames()
+    if ref is not None and cur is not None and len(ref) and len(cur):
+        cols = [c for c in ("medicare_avg_submitted", "medicare_avg_allowed", "ratio", "tot_services") if c in ref.columns and c in cur.columns]
+        report.update(compare_numeric(ref, cur, cols, **kwargs))
+        report["n_reference"] = int(len(ref))
+        report["n_current"] = int(len(cur))
+        report["year_reference"] = 2023
+        report["year_current"] = 2024
+        report["keys"] = "geo_desc, code, place_of_service (state-level overlap)"
+    else:
+        # Fallback: compare the classifier train/test split (not year-over-year).
+        ref = pd.read_parquet(processed_dir() / "train.parquet")
+        cur = pd.read_parquet(processed_dir() / "test.parquet")
+        report["comparison"] = "train_vs_test_fallback"
+        report.update(compare_numeric(ref, cur, list(FEATURE_NAMES), **kwargs))
+        report["code_chi2"] = compare_categorical(ref.get("code", pd.Series(dtype=str)), cur.get("code", pd.Series(dtype=str)))
+        report["n_reference"] = int(len(ref))
+        report["n_current"] = int(len(cur))
     write_json(reports_dir() / "drift_stats.json", report)
     return report
 

@@ -31,32 +31,47 @@ Rendered PNGs of every diagram live in [`docs/diagrams/`](diagrams/).
 Source: [`docs/diagrams/01_system_context.mmd`](diagrams/01_system_context.mmd)
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 24, "rankSpacing": 28}}}%%
-flowchart TD
-  __start__([START]) --> safety_guard
-  safety_guard["safety_guard\nrule-based input guard"]
-  planner["planner\nextract_bill + closed tool list"]
-  pricing["pricing\nlookup_rate + line_stats"]
-  rules["rules\nevaluate_bill flags"]
-  classifier["classifier\nStandardScaler + LogReg score"]
-  rag["rag\nTF-IDF retrieve k=3"]
-  writer["writer\nletter from locked table"]
-  reviewer["reviewer\nrules + optional LLM judge"]
-  finalize["finalize"]
-  safety_guard -.->|blocked / _route_safety| finalize
-  safety_guard -.->|passed / _route_safety| planner
-  planner --> pricing
-  pricing --> writer
-  planner --> rules
-  rules --> writer
-  planner --> classifier
-  classifier --> writer
-  planner --> rag
-  rag --> writer
-  writer --> reviewer
-  reviewer -.->|status = revise, under MAX_REVISIONS=2 / _route_review| writer
-  reviewer -.->|accepted or human_review / _route_review| finalize
-  finalize --> __end__([END])
+%% System context for BillCheck. Runtime uses the committed CMS / NCCI extract plus sample passages.
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
+flowchart TB
+  subgraph users["Users"]
+    P[Patients]
+    A[Patient advocates]
+    C[Small clinics]
+  end
+
+  subgraph apps["Application entrypoints"]
+    ST["Streamlit app.py\nCommunity Cloud or local\nin-process graph"]
+    API["FastAPI billcheck.api\noptional /health and /analyze\nStreamlit does not call this"]
+  end
+
+  RR["billcheck.agents.run_review"]
+  G["LangGraph workflow"]
+  LLM["gpt-4o-mini\nonly when OPENAI_API_KEY is set"]
+  EXTRACT[("data/processed\nCMS geo rates 2023/2024\nNCCI practitioner PTP/MUE")]
+  SAMPLES[("data/samples\nHCPCS II / ICD-10-CM samples,\nbilling-rule passages,\nsynthetic bills for e2e tests")]
+  MODEL[("models/flag_classifier.joblib")]
+  DL["scripts/download_data.py\ngeo CSVs + NCCI zips to data/raw"]
+
+  subgraph planned["Planned / not built"]
+    MRF["Hospital MRF warehouse\n(optional, not built)"]
+  end
+
+  P --> ST
+  A --> ST
+  C --> ST
+  P -.-> API
+  A -.-> API
+  C -.-> API
+  ST --> RR
+  API --> RR
+  RR --> G
+  G -->|"extract and letter, key present"| LLM
+  G --> EXTRACT
+  G --> SAMPLES
+  G --> MODEL
+  DL --> EXTRACT
+  DL -.->|"optional, not used by the app"| MRF
 ```
 
 ### Components
@@ -66,27 +81,27 @@ flowchart TD
 - **FastAPI (`billcheck/api.py`).** Optional. Exposes `GET /health` and `POST /analyze`, attaches an `X-Request-ID`, and writes allow-listed JSON request logs. It also calls `run_review()`.
 - **LangGraph workflow.** `run_review()` compiles `build_graph()` once and `invoke`s it. This is the only orchestration path for a review.
 - **gpt-4o-mini.** The only allowed model (`billcheck.config.ALLOWED_MODEL` / `model_name()`). Used for bill extraction, the inquiry letter, and an optional letter judge, and only when `OPENAI_API_KEY` is set. Without a key, extraction is regex and the letter is a template.
-- **Committed sample data and the saved classifier.** Runtime lookups use `data/samples/` (sample rates, illustrative PTP/MUE tables, a few public HCPCS Level II and ICD-10-CM descriptions, paraphrased billing-rule passages). The secondary flag scorer loads `models/flag_classifier.joblib` when present.
-- **`scripts/download_data.py`.** Catalogs official CMS program and dataset URLs and can download selected files into `data/raw/` (gitignored). The running app does not read `data/raw/`. A full official CMS warehouse behind the app is **planned / not built**.
+- **Committed CMS / NCCI extract and the saved classifier.** Runtime rate lookup, z / robust-z, and NCCI rule checks use `data/processed/cms_geo_rates_2024.parquet`, `ncci_ptp.parquet`, and `ncci_mue.parquet` (code numbers only; no CPT descriptors). The 2023 geo extract is used for lagged classifier features and year-over-year drift. `data/samples/` still holds public HCPCS Level II / ICD-10-CM short descriptions, paraphrased billing-rule passages, and synthetic bills for end-to-end tests. The secondary flag scorer loads `models/flag_classifier.joblib` when present.
+- **`scripts/download_data.py`.** Downloads the official 2023/2024 geography-and-service CSVs and the current practitioner NCCI PTP/MUE zips into `data/raw/` (gitignored, DVC-tracked). Raw files are not what the app reads. A hospital MRF warehouse is **optional / not built**.
 
 ### Design decisions and alternatives
 
 - **In-process graph in Streamlit, not a required API.** Streamlit Community Cloud has no sidecar. The alternative (Streamlit as a thin client of FastAPI) would have blocked a simple Cloud deploy. FastAPI remains for local use and for the compose logging demo.
-- **Sample tables at runtime, not a live CMS pull.** Official hospital machine-readable files are large (the catalog lists a Stanford MRF on the order of 158 MiB and a physician-by-service CSV of about 3.03 GiB), there is no single national hospital-price file, and CPT descriptors cannot be redistributed here. The alternative (shipping or fetching official extracts on every request) was rejected for size, licensing, and reproducibility. Wiring official files into the lookup path is **planned / not built**.
+- **A compact official extract at runtime, not a live CMS pull and not the 3 GiB by-provider file.** The geography-and-service public-use files plus practitioner NCCI tables are small enough to commit (about 15.2 MB of processed parquet; the Cloud app loads about 8.1 MB). Descriptors are dropped. Hospital MRFs remain optional and are not loaded.
 - **gpt-4o-mini only.** `model_name()` returns `gpt-4o-mini` even if `OPENAI_MODEL` is set to something else. This is a project constraint, not a claim that the model is the best extractor.
 - **Template mode without a key.** The graph, rules, and letter still run, so tests and demos do not depend on a vendor.
 
 ### Assumptions
 
 - Users paste text or a *text-based* PDF (pypdf extraction; **no OCR**, which is **planned / not built**).
-- Sample rate rows and Medicare-like columns are illustrative (`source=synthetic_sample` in the committed table), not a patient's contracted allowed amount.
+- CMS geography rows are state- or national-level averages, not a patient's contracted allowed amount. Cash and hospital-negotiated columns are absent on CMS rows, so those particular flags fire only when a sample/MRF rate row is used.
 - A key, when present, points at an OpenAI-compatible endpoint (for example Vocareum).
 
 ### Limitations
 
 - The public app is educational. Flags mean "review this line," not a legal or payment determination.
-- No real patient bills are in the repo, and evaluation is on synthetic data.
-- Official CMS PUFs and hospital MRFs are not loaded by the app.
+- No real patient bills are in the repo. Classifier metrics are reported on held-out CMS states; synthetic bills are used only for end-to-end extraction and letter tests.
+- Hospital MRFs are not loaded by the app.
 
 ---
 
@@ -97,6 +112,12 @@ flowchart TD
 Source (generated from `build_graph()`): [`docs/diagrams/02_agent_graph.mmd`](diagrams/02_agent_graph.mmd)
 
 ```mermaid
+%% Generated by scripts/export_graph.py from billcheck.agents.build_graph().
+%% Do not edit by hand; re-run the script after changing the graph.
+%% GRAPH_NODES: safety_guard, planner, pricing, rules, classifier, rag, writer, reviewer, finalize
+%% SPECIALISTS: pricing, rules, classifier, rag
+%% MAX_REVISIONS: 2
+%% GROUNDING_FLOOR: 0.4
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 24, "rankSpacing": 28}}}%%
 flowchart TD
   __start__([START]) --> safety_guard
@@ -111,21 +132,13 @@ flowchart TD
   finalize["finalize"]
   safety_guard -.->|blocked / _route_safety| finalize
   safety_guard -.->|passed / _route_safety| planner
-  subgraph specialists["Parallel specialists (LangGraph fan-out from planner)"]
-    direction LR
-    pricing
-    rules
-    classifier
-    rag
-  end
-  planner --> pricing
-  pricing --> writer
-  planner --> rules
-  rules --> writer
-  planner --> classifier
   classifier --> writer
-  planner --> rag
+  planner --> rules
+  pricing --> writer
   rag --> writer
+  rules --> classifier
+  rules --> pricing
+  rules --> rag
   writer --> reviewer
   reviewer -.->|status = revise, under MAX_REVISIONS=2 / _route_review| writer
   reviewer -.->|accepted or human_review / _route_review| finalize
@@ -144,13 +157,13 @@ LangGraph also exposes `__start__` and `__end__`. Those are bookkeeping nodes, n
 
 - `__start__` → `safety_guard` (unconditional).
 - `safety_guard` has a **conditional** edge `_route_safety`: `blocked` → `finalize`; otherwise → `planner`.
-- From `planner` the graph **fans out** to four specialist nodes: `pricing`, `rules`, `classifier`, and `rag`. Each specialist then edges to `writer`, so the writer waits for all four. This is ordinary LangGraph fan-out, not an asyncio thread pool the code starts itself.
-- Because the four specialists start from the same post-`planner` state, `classifier` and `rag` do not see `rule_findings` yet. Each calls `evaluate_bill` itself when `rule_findings` is missing. The locked table later uses the `rules` node's `rule_findings` as the displayed flags. The recomputation is deterministic, so the two rule evaluations should agree.
+- From `planner` the graph goes to `rules` first, so `rule_findings` are computed once. `rules` then fans out to `pricing`, `classifier`, and `rag` in parallel (same path length so the writer is not invoked early). Those three nodes edge to `writer`. `classifier` and `rag` do **not** recompute `evaluate_bill`. This is ordinary LangGraph fan-out, not an asyncio thread pool the code starts itself.
+- The locked table prefers dollar strings from `price_findings` (the pricing agent) when present, and uses `rule_findings` as the displayed flags.
 - `writer` → `reviewer` (unconditional).
 - `reviewer` has a **conditional** edge `_route_review`: `status == "revise"` → `writer`; otherwise → `finalize`.
 - `finalize` → `__end__`.
 
-The revision cap is `MAX_REVISIONS = 2` in `billcheck/config.py` (the same number is documented in `params.yaml` under `reviewer.max_revisions`, but the graph reads the constant, not the YAML). If the reviewer fails and `revisions` is already 2, `reviewer` swaps in `template_letter`, sets `letter_source` to `template_capped` and `status` to `human_review`, and routes to `finalize`.
+The revision cap is `max_revisions()` in `billcheck/config.py`, which reads `params.yaml` `reviewer.max_revisions` and falls back to `MAX_REVISIONS = 2`. The grounding floor is `grounding_floor()` from the same YAML block (default 0.4). If the reviewer fails and `revisions` is already 2, `reviewer` swaps in `template_letter`, sets `letter_source` to `template_capped` and `status` to `human_review`, and routes to `finalize`.
 
 `planner` is a **closed, deterministic tool list**. It is documented in code as "ReWOO-style" only in the sense that the tool sequence is fixed up front. It does **not** call an LLM to plan. Extraction (`extract_bill`) also runs *inside* `planner`; there is no separate graph node named extractor.
 
@@ -165,14 +178,14 @@ Dollar amounts, z-scores, edit hits, and the displayed flags are computed in Pyt
 ### Design decisions and alternatives
 
 - **Rule-based routing instead of an LLM supervisor.** An LLM router would have made the path less reproducible and would have used the model for control flow, not just writing. The alternative was rejected so that safety, rate math, and flags cannot be talked out of their path.
-- **Parallel specialists instead of a linear chain.** The four specialists do not depend on each other's outputs to start (classifier and rag can recompute rules). The alternative (rules → classifier → rag in series) would have been simpler to reason about but slower when a key is configured and RAG or scoring work can overlap with pricing. The code still does not run an explicit thread pool; it relies on LangGraph's fan-out.
-- **Displayed flags come from `evaluate_bill`, not the classifier.** The classifier is a secondary `flag_probability`. Using the model as the displayed decision would have mixed a synthetic-label scorer with the deterministic edits the letter is supposed to quote.
+- **Rules before the other specialists.** The previous four-way fan-out from `planner` forced `classifier` and `rag` to recompute `evaluate_bill`, and a direct `rules` → `writer` edge invoked the writer twice. `rules` now runs first; `pricing`, `classifier`, and `rag` then fan out at the same depth. The code does not start an explicit thread pool; it relies on LangGraph's fan-out.
+- **Displayed flags come from `evaluate_bill`, not the classifier.** The classifier is a secondary `flag_probability` from the real-data markup-outlier model. Using the model as the displayed decision would mix a statistical score with the deterministic edits the letter is supposed to quote.
 - **Evaluator-optimizer loop with a hard cap**, not an unbounded Reflexion-style memory. There is no cross-run memory of past mistakes. After two failed revisions the system degrades to a template letter and marks the case for human review, rather than emitting a rejected LLM draft or retrying forever.
 - **Locked table between specialists and the writer.** The alternative (letting the LLM compute or round amounts) is exactly what the reviewer is written to reject.
 
 ### Assumptions
 
-- Specialist fan-out plus "recompute rules if missing" is enough for `classifier` and `rag` to function correctly when they run in the same superstep as `rules`.
+- Sequencing `rules` before `classifier` and `rag` is enough for those nodes to read `rule_findings` without a second rule-engine pass.
 - `MAX_REVISIONS = 2` is enough for a temperature-0 letter that is told to copy amounts and citations verbatim. If the cap is hit, a template is the safe output.
 
 ### Limitations
@@ -190,40 +203,44 @@ Dollar amounts, z-scores, edit hits, and the displayed flags are computed in Pyt
 Source: [`docs/diagrams/03_data_pipeline.mmd`](diagrams/03_data_pipeline.mmd)
 
 ```mermaid
+%% Data and DVC pipeline as implemented in dvc.yaml and scripts/download_data.py.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TD
-  CMS["Official CMS program pages and PUF URLs"]
-  DL["scripts/download_data.py\n--list, optional download"]
-  RAW["data/raw/  gitignored\nNOT a DVC dependency"]
-  SAMPLES["Committed data/samples/\nrates.csv, ncci_*_sample.csv,\nhcpcs_level2_sample.csv,\nicd10cm_sample.csv,\nbilling_rules.csv,\nsynthetic_bills.*"]
-  SYNTH["billcheck.synth.generate_bills\nparams.prepare.n_synthetic = 80\nseed 42"]
+  CMS["Official CMS geo CSVs 2023/2024\nand practitioner NCCI PTP/MUE zips"]
+  DL["scripts/download_data.py\n--physician-geo --ncci-practitioner"]
+  RAW["data/raw/  gitignored\nDVC-tracked pointers"]
+  BUILD["scripts/build_cms_extract.py\ndrop HCPCS_Desc and NCCI rationale"]
+  EXTRACT["Committed data/processed/\ncms_geo_rates_2023/2024.parquet\nncci_ptp.parquet, ncci_mue.parquet"]
+  SAMPLES["data/samples/\nHCPCS II / ICD-10-CM,\nbilling_rules.csv,\nsynthetic bills for e2e only"]
 
-  PREP["DVC prepare\nbillcheck.mlops.prepare\nfeatures + rule labels y"]
+  PREP["DVC prepare\n2023 features + 2024 labels\nstate-group split, train-only p90"]
   TRAINP["data/processed/train.parquet"]
   TESTP["data/processed/test.parquet"]
   SUM["data/processed/prepare_summary.json"]
 
-  TRAIN["DVC train\nStandardScaler + LogisticRegression\noptional MLflow C grid"]
+  TRAIN["DVC train\nStandardScaler + LogisticRegression\nGroupKFold by state to choose C"]
   MODEL["models/flag_classifier.joblib"]
   META["models/flag_classifier_meta.json"]
   TMET["reports/train_metrics.json"]
 
-  QUAL["DVC quality\nmin_recall 0.80, min_precision 0.70,\nmin_roc_auc 0.80"]
+  QUAL["DVC quality\nmin_recall 0.80, min_precision 0.12,\nmin_roc_auc 0.80"]
   QREP["reports/quality.json"]
+  WELCH["DVC welch_stats\nutilization, not the label ratio"]
+  WREP["reports/welch_stats.json"]
   CM["DVC cm_analysis\nWilson, bootstrap, ECE"]
   CMREP["reports/confusion_matrix_analysis.json"]
-  DS["DVC drift_stats\nKS, PSI, chi-square, BH"]
+  DS["DVC drift_stats\n2023 vs 2024 CMS geo, PSI/KS"]
   DSREP["reports/drift_stats.json"]
   EV["DVC drift\nEvidently when installed"]
   EVREP["reports/drift_summary.json"]
-  LLM["DVC llm_eval\nextraction, planted-flag P/R,\ngrounding, safety red-team"]
+  LLM["DVC llm_eval\nsynthetic bills, e2e only"]
   LLMREP["reports/llm_eval.json"]
 
   CMS --> DL
-  DL -.-> RAW
-  SAMPLES --> PREP
-  SYNTH --> PREP
-  SAMPLES --> SYNTH
+  DL --> RAW
+  RAW --> BUILD
+  BUILD --> EXTRACT
+  EXTRACT --> PREP
   PREP --> TRAINP
   PREP --> TESTP
   PREP --> SUM
@@ -235,52 +252,57 @@ flowchart TD
   MODEL --> QUAL
   TESTP --> QUAL
   QUAL --> QREP
+  TRAINP --> WELCH
+  TESTP --> WELCH
+  WELCH --> WREP
   MODEL --> CM
   TESTP --> CM
   CM --> CMREP
-  TRAINP --> DS
-  TESTP --> DS
+  EXTRACT --> DS
   DS --> DSREP
   TRAINP --> EV
   TESTP --> EV
   EV --> EVREP
   MODEL --> LLM
-  SYNTH --> LLM
+  SAMPLES --> LLM
   LLM --> LLMREP
 ```
 
 ### Components
 
-- **`scripts/download_data.py`.** Lists official CMS URLs (hospital price transparency, Medicare physician and outpatient PUFs, PFS RVU, OPPS addenda, HCPCS Level II, ICD-10-CM, NCCI PTP/MUE/policy manual, patient-provider dispute resolution, and an example hospital MRF). Downloads, when requested, go to `data/raw/` and are gitignored. Large PUFs require `--i-understand-large`. This script is **not** a DVC stage and is **not** a dependency of the running app.
-- **Committed samples (`data/samples/`).** These are what the app, tests, and DVC stages actually read: `rates.csv`, illustrative `ncci_ptp_sample.csv` and `ncci_mue_sample.csv`, small public `hcpcs_level2_sample.csv` and `icd10cm_sample.csv`, `billing_rules.csv` (paraphrases with source URLs), and synthetic bills.
-- **DVC stages** in `dvc.yaml` (seven stages):
-  1. `prepare` — `billcheck.mlops.prepare`: `n_synthetic=80` bills (`params.yaml`), feature rows, `train_test_split(test_size=0.25, stratify=y, random_state=42)` → `data/processed/train.parquet` and `test.parquet`.
-  2. `train` — `StandardScaler` + `LogisticRegression`, optional MLflow comparison of `C` in `{0.25, 1.0, 4.0}`.
-  3. `quality` — held-out precision / recall / ROC-AUC floors.
-  4. `cm_analysis` — confusion matrix, Wilson intervals, bootstrap, expected calibration error.
-  5. `drift_stats` — KS, PSI, chi-square, Benjamini–Hochberg.
-  6. `drift` — Evidently, when the package is installed.
-  7. `llm_eval` — extraction, planted-flag metrics, grounding, safety cases; does not require a key.
+- **`scripts/download_data.py`.** Downloads the official 2023 and 2024 geography-and-service CSVs (`--physician-geo`) and the current practitioner NCCI PTP/MUE zips (`--ncci-practitioner`) into `data/raw/`. Raw files are gitignored and DVC-tracked. The script also catalogs larger files (the ~3 GiB by-provider PUF, an example hospital MRF) that require `--i-understand-large` and are **not** used by the app. NCCI documentation pages may show an AMA license wrap; the script uses the official direct `/files/zip` URLs.
+- **`scripts/build_cms_extract.py`.** Builds the committed year-split zstd parquets under `data/processed/`, dropping `HCPCS_Desc` and NCCI rationale text. See [DATA_CARD.md](DATA_CARD.md).
+- **Committed extracts (`data/processed/`).** These are what the app, rate lookup, rules, classifier, and Streamlit Cloud read: `cms_geo_rates_2024.parquet` (268,350 rows), `cms_geo_rates_2023.parquet` (268,634 rows), `ncci_ptp.parquet` (1,732,820 active pairs), `ncci_mue.parquet` (15,212 rows). Combined about 15.2 MB; the Cloud app loads the 2024 rates plus NCCI (~8.1 MB).
+- **`data/samples/`.** Public HCPCS Level II / ICD-10-CM short descriptions, paraphrased billing-rule passages, and synthetic bills used **only** by `llm_eval` and letter/extraction tests. Sample rate and NCCI CSVs are a fallback if the extract is missing.
+- **DVC stages** in `dvc.yaml`:
+  1. `prepare` — real CMS rows, 2023 features and 2024 markup-outlier labels, state-group split.
+  2. `train` — `StandardScaler` + `LogisticRegression`; `C` chosen by GroupKFold on training states only.
+  3. `quality` — held-out precision / recall / ROC-AUC floors (exits non-zero on failure).
+  4. `welch_stats` — Welch t-test of utilization (log services) for outlier vs other rows; not a test of the label ratio.
+  5. `cm_analysis` — confusion matrix, Wilson intervals, bootstrap, expected calibration error.
+  6. `drift_stats` — primarily 2023 vs 2024 CMS geography rows (KS, PSI, BH).
+  7. `drift` — Evidently, when the package is installed.
+  8. `llm_eval` — end-to-end metrics on **synthetic** bills only; does not require a key.
 
-The optional Prefect flow `billcheck-mlops-pipeline` runs the same seven steps in that order.
+The optional Prefect flow `billcheck-mlops-pipeline` runs the same steps in that order (including `welch_stats`).
 
 ### Design decisions and alternatives
 
-- **Samples in git, official files optional and gitignored.** The alternative (DVC-tracking multi-gigabyte CMS extracts) would have made Streamlit Cloud and a fresh clone depend on a data pull that the app does not even read. Official files stay a catalog plus an opt-in download.
-- **Synthetic bills as the labeled training set.** There is no public dataset of "this line is an overcharge." Labels are rule flags on synthetic bills, plus planted issues for evaluation. A production alternative would need adjudicated claims, which this project does not have and does not claim to have.
-- **DVC parameters in `params.yaml`** so a change to a threshold or `n_synthetic` reruns only the stages that declare that parameter.
+- **A compact official extract in git, raw files DVC-tracked.** The geography-and-service PUFs are tens of megabytes, not gigabytes. Committing a descriptor-free extract keeps Streamlit Cloud and a fresh clone usable without a CMS download. Raw CSVs and NCCI zips stay out of git.
+- **A real-data markup-outlier label, not "this line is an overcharge."** There is still no public adjudicated overcharge dataset. The classifier predicts whether a 2024 (state, code, place-of-service) ratio exceeds the training-state 90th percentile for that code. Features are 2023 utilization and the 2023 ratio (`lag_ratio`), so they do not include the 2024 label. Synthetic bills remain for end-to-end extraction and letter tests only.
+- **Hold out states rather than rows.** A random row split would leak the same code's pricing pattern across geographies. Holding out entire states, and computing the percentile on training states only, tests whether utilization and last year's markup generalize to unseen geographies.
+- **DVC parameters in `params.yaml`** so a change to a threshold or split parameter reruns only the stages that declare that parameter.
 
 ### Assumptions
 
-- Sample rate and NCCI-style tables are sufficient to exercise the code paths (price flags, PTP, MUE, duplicates, GFE numeric threshold).
-- Feature labels `y` come from `evaluate_bill` (`flagged`). The classifier therefore learns to approximate the rule engine on synthetic rows, not an independent clinical or legal truth.
-- `prepare` uses `seed` from the `prepare` block or, if absent, 42. The repo-level `seed: 42` in `params.yaml` is not read by `prepare.py` unless it is copied under `prepare:`.
+- Official NCCI tables and CMS geography rates are sufficient to exercise the production code paths (price flags, PTP, MUE, duplicates, GFE numeric threshold).
+- Classifier labels are a percentile of the 2024 submitted-to-allowed ratio, not rule-engine flags and not a legal finding. `lag_ratio` is last year's markup, not this year's label.
 
 ### Limitations
 
-- Official NCCI and rate files are not what the app applies. The sample PTP/MUE tables are illustrative and are not a redistribution of CMS NCCI.
 - CPT descriptors are not stored. Lookups are by **code number only**. Public short descriptions exist only for the sample HCPCS Level II and ICD-10-CM rows.
-- `data/processed/` parquet files are DVC outputs; they may be absent in a fresh clone until `dvc repro` is run. The committed `models/flag_classifier.joblib` is what Streamlit Cloud uses so it does not retrain.
+- The committed extracts and `models/flag_classifier.joblib` are what Streamlit Cloud uses so it does not re-download CMS files or retrain.
+- Hospital MRFs were optional and are not built.
 
 ---
 
@@ -321,11 +343,11 @@ sequenceDiagram
             PL->>LLM: Map bill text to JSON schema
             LLM-->>PL: Bill lines or regex fallback
         end
-        par LangGraph fan-out of four specialists
-            PL->>PR: lookup_rate and line_stats
-            PL->>RU: evaluate_bill
-            PL->>CL: score_rows, or evaluate_bill if rule_findings missing
-            PL->>RA: retrieve k = 3, or evaluate_bill if rule_findings missing
+        PL->>RU: evaluate_bill
+        par after rules, same-depth specialists
+            RU->>PR: lookup_rate and line_stats
+            RU->>CL: score_rows using rule_findings
+            RU->>RA: retrieve k = 3 using rule_findings
         end
         PR-->>WR: price_findings
         RU-->>WR: rule_findings
@@ -361,9 +383,9 @@ sequenceDiagram
 
 1. The user pastes itemized text or uploads a text-based PDF and clicks **Review bill**. If a PDF is present, `app.py` passes `pdf_path` and an empty `text` string. `safety_guard` will call `extract_text_from_source` when it has a path and no text.
 2. `run_review` loads dotenv and Streamlit secrets, configures JSON logging, and turns on LangSmith / Arize only if their keys are present. `use_llm` defaults to "a key is configured."
-3. `safety_guard` runs `inspect`: regex checks for prompt injection and out-of-scope diagnosis / dosing / "invent official CPT descriptor" / "hide the flags" language, and redacts SSN / phone / MRN / email patterns. A blocked request skips every later specialist, writes a refusal letter (`letter_source="refuse"`), and goes to `finalize`.
+3. `safety_guard` runs `inspect`: regex checks for prompt injection and *requests* for medical advice or dosing, plus "invent official CPT descriptor" / "hide the flags" language. Bill field labels such as "Diagnosis: E11.9" or units such as "per dose" are not blocked. Names, addresses, DOB, MRN/account, phone, and email are redacted before any later LLM call. A blocked request skips every later specialist, writes a refusal letter (`letter_source="refuse"`), and goes to `finalize`.
 4. `planner` records the fixed eight-step plan and calls `extract_bill` (gpt-4o-mini JSON or regex).
-5. The four specialists run (graph fan-out). `pricing` looks up the sample rate for the hospital if the name matches, otherwise a stable middle sample row, and computes z-scores / robust z. `rules` applies illustrative PTP and MUE, duplicates, cash / max-negotiated / allowed-ratio / robust-z flags (`ratio_flag=3.0`, `robust_z_flag=3.0`), and a numeric good-faith-estimate check of billed total ≥ estimate + $400 (explicitly not a legal eligibility decision). `classifier` attaches `flag_probability`. `rag` builds a query from flags and retrieves the top 3 TF-IDF passages.
+5. `rules` runs first, then `pricing`, `classifier`, and `rag` run in parallel. `pricing` looks up the CMS geography rate for the bill's state (then National), and computes z-scores / robust z against other state-level ratios for that code. `rules` applies official practitioner PTP and MUE (code numbers only), duplicates, allowed-ratio / robust-z flags (`ratio_flag=3.0`, `robust_z_flag=3.0`), and a numeric good-faith-estimate check of billed total ≥ estimate + $400 (explicitly not a legal eligibility decision). Cash / max-negotiated flags fire only when those amounts exist (they do not on CMS rows). `classifier` and `rag` then run on `rule_findings`: the classifier attaches `flag_probability` from 2023 features; `rag` retrieves the top 3 TF-IDF passages.
 6. `writer` builds the locked table and drafts the letter (LLM, or `template_fallback` on error, or `template` without a key).
 7. `reviewer` runs rule checks and, if `use_llm` is true, may call `llm_judge`. Failures loop back to `writer` with feedback until the cap, as described in [section 2](#2-langgraph-agent-graph).
 8. The Streamlit page shows hospital, line count, billed total, status, extract method, letter source, revision count, grounding score, the line table, illustrative edit hits, the draft letter, and retrieved references.
@@ -396,55 +418,61 @@ The FastAPI `POST /analyze` path is the same graph with text only (no PDF upload
 Source: [`docs/diagrams/05_train_eval_pipeline.mmd`](diagrams/05_train_eval_pipeline.mmd)
 
 ```mermaid
+%% Markup-outlier training and evaluation on real CMS geography rows.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TD
-  SYN["generate_bills n=80, seed=42\nplanted issues plus template bills"]
-  RULES["evaluate_bill on each synthetic bill\ny = 1 if the line is rule-flagged"]
-  FEAT["Features FEATURE_NAMES:\nbilled_to_allowed, billed_to_cash,\nrobust_z, units, mue_ratio,\nptp_hit, duplicate_hit"]
-  SPLIT["train_test_split test_size=0.25\nstratify y, random_state=42"]
-  GRID["C grid 0.25, 1.0, 4.0\nclass_weight=balanced, max_iter=1000"]
-  THR["Threshold chosen on the training set:\nhighest F1 among recall >= 0.80\nelse max F1; default 0.5 if unused"]
-  BEST["Winner by test F1, then recall, then ROC-AUC\nsaved to flag_classifier.joblib\nthreshold and C in flag_classifier_meta.json"]
-  GATE["Quality gate on the held-out set:\nprecision >= 0.70, recall >= 0.80,\nROC-AUC >= 0.80"]
-  CMA["cm_analysis: confusion matrix,\nWilson intervals, 1000-bootstrap CIs,\nECE with 8 bins, optional ROC/PR/calibration plots"]
-  DRIFT["drift_stats: KS, PSI 8 quantile bins,\nchi-square, BH adjustment;\nmoderate PSI is a watch unless a\ncorrected test agrees. Evidently optional."]
-  EVAL["llm_eval: regex or LLM extraction accuracy,\nflag P/R vs planted line ids,\ngrounding, safety red-team cases"]
-  PREF["Optional Prefect flow billcheck-mlops-pipeline\nsame order, retries=2 every 10s,\nno retry on QualityGateError"]
+  GEO24["CMS geo 2024 state rows\nlabel year"]
+  GEO23["CMS geo 2023 overlapping rows\nfeature year, including lag_ratio"]
+  JOIN["Inner join on state, code, POS"]
+  SPLIT["Hold out states, stratified by census region\ntest_size 0.25, seed 42"]
+  P90["p90 of 2024 submitted/allowed\nby code, training states only\nmin 10 train states"]
+  Y["y = 2024 ratio > train-state p90"]
+  FEAT["Features FEATURE_NAMES:\n2023 log services/providers/benes,\nbene_day_share, place_facility,\ndrug_flag, is_hcpcs_ii,\nlog_national_services, lag_ratio"]
+  GRID["C grid 0.25, 1.0, 4.0\nGroupKFold by state on train only"]
+  THR["Threshold chosen on the training set:\nhighest F1 among recall >= 0.80\nelse max F1"]
+  BEST["Winner by train GroupKFold ROC-AUC\nsaved to flag_classifier.joblib"]
+  GATE["Quality gate on held-out states:\nprecision >= 0.12, recall >= 0.80,\nROC-AUC >= 0.80"]
+  CMA["cm_analysis: confusion matrix,\nWilson intervals, 1000-bootstrap CIs,\nECE with 8 bins, optional plots"]
+  WELCH["welch_stats: Welch t-test of log services\nfor y=1 vs y=0, not the label ratio"]
+  DRIFT["drift_stats: 2023 vs 2024 CMS geo\non overlapping keys; PSI first,\nlarge-n KS may be significant"]
+  EVAL["llm_eval: synthetic bills only\nextraction, planted-flag P/R,\ngrounding, safety red-team"]
 
-  SYN --> RULES --> FEAT --> SPLIT --> GRID --> THR --> BEST
+  GEO24 --> JOIN
+  GEO23 --> JOIN
+  JOIN --> SPLIT
+  SPLIT --> P90 --> Y --> FEAT --> GRID --> THR --> BEST
   BEST --> GATE
   BEST --> CMA
-  SPLIT --> DRIFT
+  BEST --> WELCH
+  GEO23 --> DRIFT
+  GEO24 --> DRIFT
   BEST --> EVAL
-  GATE --> PREF
-  CMA --> PREF
-  DRIFT --> PREF
-  EVAL --> PREF
 ```
 
 ### Components
 
-- **Features** (`billcheck.classifier.FEATURE_NAMES`): `billed_to_allowed`, `billed_to_cash`, `robust_z`, `units`, `mue_ratio`, `ptp_hit`, `duplicate_hit`.
+- **Features** (`billcheck.classifier.FEATURE_NAMES`): `log_tot_services`, `log_tot_providers`, `log_tot_benes`, `bene_day_share`, `place_facility`, `drug_flag`, `is_hcpcs_ii`, `log_national_services`, `lag_ratio`. These are 2023 values. They do not include 2024 submitted, allowed, paid, or ratio, so they do not trivially encode the 2024 label.
 - **Model:** `Pipeline([StandardScaler, LogisticRegression(C, max_iter=1000, random_state=42, class_weight="balanced")])`.
 - **Threshold.** `params.yaml` documents `train.threshold: 0.5`. `train.py` instead chooses a threshold on the *training* set: the highest F1 among candidates with recall ≥ `evaluate.min_recall` (0.80), otherwise maximum F1. The chosen threshold and `C` are written to `models/flag_classifier_meta.json`. The quality and `cm_analysis` stages read that meta file when it exists, otherwise they fall back to 0.5. The **app does not apply this threshold** to hide or show flags; it displays the rule-engine flags and the raw `flag_probability`.
-- **Quality gate floors** (`params.yaml` `evaluate`): precision 0.70, recall 0.80, ROC-AUC 0.80. In the Prefect flow, a failure raises `QualityGateError` and is **not** retried.
+- **Quality gate floors** (`params.yaml` `evaluate`): precision 0.12, recall 0.80, ROC-AUC 0.80. The precision floor is lower than the earlier 0.70 used on the synthetic rule-rediscovery task because the operating point is recall-oriented on a ~7–11% positive class. `quality.py` writes `reports/quality.json` and its `__main__` exits non-zero when the gate fails (so a DVC stage fails). In the Prefect flow, a failure also raises `QualityGateError` and is **not** retried.
 - **`cm_analysis`:** confusion matrix, Wilson intervals, 1,000 bootstrap intervals (`seed=42`), expected calibration error with 8 bins, and optional ROC / PR / calibration plots.
 - **`drift_stats`:** PSI with 8 quantile bins (`psi_stable_max=0.10`, `psi_major_min=0.25`), KS or chi-square, Benjamini–Hochberg at `alpha=0.05`. A moderate PSI without a significant corrected test is a **watch**, not an alert.
-- **`llm_eval`:** extraction accuracy versus the synthetic gold bill, flag precision/recall versus *planted* line ids (not versus rule flags), grounding, and four safety red-team strings. LLM letter scoring is added only when a key is present.
+- **`llm_eval`:** end-to-end extraction accuracy versus the *synthetic* gold bill, flag precision/recall versus *planted* line ids, grounding, and safety red-team strings. This stage is not the classifier evaluation. LLM letter scoring is added only when a key is present.
 - **Prefect (optional):** `python -m billcheck.mlops.deploy` serves `billcheck-mlops-pipeline/weekly-local` with cron `0 6 * * 1` in `America/Los_Angeles`, via `flow.serve()` / `to_deployment`. No Prefect Cloud, work pool, or Docker. Task retries: 2, every 10 seconds, skipped on `QualityGateError`.
 
 ### Design decisions and alternatives
 
-- **Logistic regression with a scaler, not a heavier model.** This matches the P3 capstone baseline and stays explainable on seven numeric features. A gradient-boosted model was not added.
-- **`class_weight="balanced"`** because flagged lines are the minority on typical synthetic mixes.
+- **Logistic regression with a scaler, not a heavier model.** This matches the P3 capstone baseline and stays explainable on the nine numeric features. A gradient-boosted model was not added.
+- **`class_weight="balanced"`** because markup-outlier rows are the minority (~7–11%).
+- **`C` is chosen by GroupKFold ROC-AUC on training states only.** Test metrics are reported for the winner and are not used to pick `C`.
 - **Recall-oriented threshold selection** on the training set, with a published default of 0.5 if that machinery is not used. The alternative (a fixed 0.5 everywhere) is still what `params.yaml` shows as the documented default.
 - **Watch versus alert on PSI** so a moderate distribution shift alone does not page anyone unless a BH-adjusted test agrees. This follows the same rule used in the drift module's docstring.
-- **Quality gate fails the Prefect flow, but `quality.py` itself writes `reports/quality.json` and returns.** The DVC stage does not raise on a failed gate unless a later wrapper does.
+- **Quality gate fails both the DVC stage (`SystemExit`) and the Prefect flow (`QualityGateError`).** `quality.py` still writes `reports/quality.json` before exiting.
 
 ### Assumptions
 
-- Labels `y` equal the rule engine's `flagged` bit, so train metrics can look strong without proving generalization to real bills.
-- Planted issues in `llm_eval` are a different target than `y`; a rule may flag a non-planted line (false positive versus planted) or miss a planted line if the sample tables do not trigger.
+- Labels `y` are a train-state percentile of the 2024 submitted-to-allowed ratio. They are not legal overcharge findings, and `lag_ratio` (2023) is correlated with but not equal to the 2024 label.
+- Planted issues in `llm_eval` are a different target than `y`; that stage is an end-to-end test of extraction and letters on synthetic bills.
 - MLflow, Prefect, and Evidently are optional packages (`requirements-mlops.txt`). Training still runs without them.
 
 ### Limitations
@@ -594,6 +622,8 @@ flowchart TB
 ---
 
 ## Related files
+
+- [Data card](DATA_CARD.md) for official URLs, sizes, and row counts.
 
 | Topic | Path |
 | --- | --- |

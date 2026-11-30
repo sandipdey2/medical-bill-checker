@@ -1,6 +1,6 @@
 # Medical Bill & Insurance Claim Checker (BillCheck)
 
-Educational tool that reads an itemized hospital or professional bill (plain text or a text-based PDF), compares line items to **sample** reference rates, applies **illustrative** coding-edit checks, and drafts an inquiry letter.
+Educational tool that reads an itemized hospital or professional bill (plain text or a text-based PDF), compares line items to **CMS geography-and-service** reference rates, applies **official practitioner NCCI** coding-edit checks (code numbers only), and drafts an inquiry letter.
 
 It does **not** determine what a patient owes, detect fraud, or give legal, medical, or insurance advice. Flags mean “review this line.”
 
@@ -20,12 +20,12 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | Area | Status |
 | --- | --- |
 | Text / PDF extraction (pypdf + regex fallback; gpt-4o-mini when a key is set) | Built |
-| Rate lookup on **code number only**, z-scores and robust MAD stats (P2) | Built (sample rate table) |
-| Illustrative PTP / MUE and price-ratio rules | Built (sample tables, not official NCCI files) |
-| `StandardScaler` + `LogisticRegression` flag scorer (P3) | Built; trained on synthetic bills |
-| Synthetic bills with planted labels; optional tiny NumPy MLP GAN (P5) | Built |
+| Rate lookup on **code number only**, z-scores and robust MAD stats (P2) | Built (CMS 2024 geography-and-service extract) |
+| PTP / MUE and price-ratio rules | Built (official practitioner NCCI extract, code numbers only) |
+| `StandardScaler` + `LogisticRegression` markup-outlier scorer (P3) | Built; trained on real CMS 2023 features / 2024 labels |
+| Synthetic bills with planted labels for **e2e tests only**; optional tiny NumPy MLP GAN (P5) | Built |
 | TF-IDF RAG over paraphrased CMS/NCCI passages with source URLs (P6) | Built |
-| LangGraph: safety guard, planner, parallel specialists, writer, rule reviewer (max 2 revisions) | Built |
+| LangGraph: safety guard, planner, rules first, then pricing, classifier, and RAG in parallel, writer, rule reviewer (max 2 revisions) | Built |
 | FastAPI (`billcheck/api.py`) and Streamlit (`app.py` at repo root, in-process graph) | Built |
 | Streamlit Community Cloud entrypoint, secrets, template fallback | Built |
 | `scripts/download_data.py` with official CMS URLs; large files not committed | Built |
@@ -37,7 +37,7 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | LLM evaluation: extraction, flag P/R vs planted labels, grounding, safety red-team | Built (runs without a key) |
 | JSON logging + Loki / Alloy / Grafana compose stack | Built as config; **compose was not run in the dev environment (no Docker)** |
 | Arize and LangSmith tracing | Built, env-gated, packages optional |
-| Official full CMS PUF / hospital MRF warehouse, complete Medicare pricer, OCR, Azure | **Not built** (download script and proposal only) |
+| Hospital MRF warehouse, complete Medicare pricer, OCR, Azure | **Not built** (MRFs were optional; download script can still fetch an example file) |
 
 ## Architecture
 
@@ -53,16 +53,16 @@ Dollar amounts, z-scores, and edit hits are computed in Python and placed in a l
 
 | Capstone | Method reused | Files in this repo |
 | --- | --- | --- |
-| P2 statistical-analysis-project | z-scores, robust (median/MAD) z-scores, Welch t-test against sample regional/hospital reference rates | `billcheck/stats.py`, `tests/test_stats.py` |
-| P3 breast-cancer-classification | `StandardScaler` + `LogisticRegression(max_iter=1000, random_state=42, class_weight="balanced")` as a secondary flag scorer | `billcheck/classifier.py`, `billcheck/mlops/train.py`, `models/flag_classifier.joblib` |
-| P5 generative-mnist | Synthetic bills with planted, labeled issues; optional small NumPy MLP GAN over amount vectors (not digit images) | `billcheck/synth.py`, `data/samples/synthetic_bills.json` |
+| P2 statistical-analysis-project | z-scores, robust (median/MAD) z-scores on state-level CMS ratios; Welch t-test of utilization for markup-outlier vs other rows | `billcheck/stats.py`, `billcheck/mlops/welch_stats.py`, `tests/test_stats.py` |
+| P3 breast-cancer-classification | `StandardScaler` + `LogisticRegression(max_iter=1000, random_state=42, class_weight="balanced")` markup-outlier scorer on real CMS rows | `billcheck/classifier.py`, `billcheck/mlops/train.py`, `models/flag_classifier.joblib` |
+| P5 generative-mnist | Synthetic bills with planted issues for end-to-end extraction and letter tests only; optional small NumPy MLP GAN over amount vectors (not digit images) | `billcheck/synth.py`, `data/samples/synthetic_bills.json` |
 | P6 agentic-rag-system | LangGraph, input guard, TF-IDF RAG, reviewer with a grounding score | `billcheck/agents.py`, `billcheck/safety.py`, `billcheck/rag.py`, `billcheck/reviewer.py` |
 
 The **displayed** flag is always the rule engine (`billcheck/rules.py`). The classifier is a score and an evaluation baseline.
 
 ## Data sources
 
-The running app uses only the small files in `data/samples/`. Official public sources (not committed) are listed by `python scripts/download_data.py --list`:
+The running app loads the committed extracts in `data/processed/` (CMS 2024 geography-and-service rates plus practitioner NCCI PTP/MUE; about 12.5 MB). See [docs/DATA_CARD.md](docs/DATA_CARD.md) for URLs, sizes, and row counts. Official raw files are downloaded by `python scripts/download_data.py --physician-geo --ncci-practitioner` into `data/raw/` (gitignored, DVC-tracked) and are not what the app reads. Other public sources:
 
 - CMS Hospital Price Transparency: https://www.cms.gov/priorities/key-initiatives/hospital-price-transparency
 - CMS MRF templates: https://github.com/CMSgov/hospital-price-transparency
@@ -76,9 +76,9 @@ The running app uses only the small files in `data/samples/`. Official public so
 - NCCI PTP / MUE / Policy Manual: https://www.cms.gov/medicare/coding-billing/national-correct-coding-initiative-ncci-edits/medicare-ncci-procedure-procedure-ptp-edits
 - Patient-provider dispute resolution: https://www.cms.gov/initiatives/your-patient-rights/medical-bill-rights/get-help/dispute-bill
 
-The 2024 physician-by-service CSV is about **3.03 GiB**. This repo does not include it. Use `--i-understand-large` if you really want the script to download it into `data/raw/`.
+The 2024 physician-**by-provider-and-service** CSV is about **3.03 GiB**. This repo does not include it and does not use it. The geography-and-service files actually used are about 41 MiB each; only the descriptor-free processed extract is committed (~15.2 MB for both years plus NCCI).
 
-There is **no public labeled overcharge dataset**. Training and evaluation labels come from deterministic rules and from planted issues in synthetic bills.
+There is **no public labeled overcharge dataset**. The classifier predicts a **markup outlier** on real CMS (state, code, place-of-service) rows: a 2024 submitted-to-allowed ratio above the training-state 90th percentile for that code. Features come from 2023 (utilization and `lag_ratio`) and do not include the 2024 ratio. The train/test split holds out entire states. Synthetic bills are used only for end-to-end extraction and letter tests (`llm_eval`), not for classifier training.
 
 ## CPT licensing caveat
 
@@ -122,7 +122,7 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
 
 ## Deploy to Streamlit Community Cloud
 
-`app.py` at the repository root is a standalone Streamlit app. It runs the LangGraph in-process and does **not** call FastAPI. Startup reads only the small files in `data/samples/` and `models/flag_classifier.joblib` — no large CMS downloads.
+`app.py` at the repository root is a standalone Streamlit app. It runs the LangGraph in-process and does **not** call FastAPI. Startup reads the committed `data/processed/` extract (~8.1 MB) plus `data/samples/` passages and `models/flag_classifier.joblib`. It does not download raw CMS files at runtime.
 
 1. Push this repository to GitHub (already public: `https://github.com/sandipdey2/medical-bill-checker`).
 2. Go to [https://share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
@@ -139,7 +139,7 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
 
 ## MLOps and observability (local)
 
-- `params.yaml` + `dvc.yaml` — prepare synthetic features, train, quality gate, confusion-matrix analysis, drift stats, optional Evidently, LLM eval
+- `params.yaml` + `dvc.yaml` — prepare real CMS features/labels, train, quality gate, Welch stats, confusion-matrix analysis, 2023-vs-2024 drift, optional Evidently, synthetic-bill LLM eval
 - `python -m billcheck.mlops.flow` — Prefect 3 flow (local API). `python -m billcheck.mlops.deploy --dry-run` prints the Monday 06:00 America/Los_Angeles `flow.serve()` deployment
 - JSON logs: set `BILLCHECK_LOG_FILE=logs/billcheck.jsonl`. Allow-listed fields only (no bill text, no secrets)
 - Compose stack: `docker compose -f docker-compose.monitoring.yml up -d --build --wait` (not exercised here)

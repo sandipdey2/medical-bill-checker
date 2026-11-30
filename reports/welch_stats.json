@@ -1,0 +1,33 @@
+{
+  "train": {
+    "column": "log_tot_services",
+    "n_flagged": 18974,
+    "n_unflagged": 154742,
+    "mean_flagged": 5.559076369578204,
+    "mean_unflagged": 5.878632851928491,
+    "welch": {
+      "t": -18.95549966253876,
+      "df": 24519.053705162292,
+      "p_value": 1.475505070754825e-79,
+      "mean_diff": -0.3195564823502872
+    },
+    "note": "Two-sided Welch t-test of this column for markup-outlier (y=1) versus other rows. The classifier label is a submitted-to-allowed percentile, so this test is descriptive and is not a causal finding."
+  },
+  "test": {
+    "column": "log_tot_services",
+    "n_flagged": 3621,
+    "n_unflagged": 46873,
+    "mean_flagged": 5.622421984349123,
+    "mean_unflagged": 5.580113078494119,
+    "welch": {
+      "t": 1.0690871780616755,
+      "df": 4127.498184924774,
+      "p_value": 0.2850929063078415,
+      "mean_diff": 0.042308905855004575
+    },
+    "note": "Two-sided Welch t-test of this column for markup-outlier (y=1) versus other rows. The classifier label is a submitted-to-allowed percentile, so this test is descriptive and is not a causal finding."
+  },
+  "column": "log_tot_services",
+  "groups": "y=1 markup-outlier vs y=0",
+  "note": "Welch t-test of utilization (log services) for markup-outlier vs other CMS state-code-POS rows. The label itself is a submitted-to-allowed percentile, so a test of that ratio would not be an independent result."
+}

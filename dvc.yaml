@@ -1,18 +1,18 @@
 # Local DVC pipeline. Run from the repo root (MLOps or dev env):
 #   dvc repro
-# Full official CMS files are NOT dependencies; stages use committed samples plus synthetic bills.
-# Optional large downloads live in data/raw/ (gitignored); see scripts/download_data.py.
+# Stages use the committed CMS / NCCI extracts under data/processed/.
+# Raw official files live in data/raw/ (gitignored, DVC-tracked); see scripts/download_data.py.
+# Synthetic bills are used only by the llm_eval end-to-end stage, not by prepare/train.
 stages:
   prepare:
     cmd: python -m billcheck.mlops.prepare
     deps:
       - billcheck/mlops/prepare.py
-      - billcheck/synth.py
-      - billcheck/rules.py
-      - data/samples/rates.csv
+      - billcheck/classifier.py
+      - billcheck/cms_data.py
+      - data/processed/cms_geo_rates_2024.parquet
     params:
       - prepare
-      - flags
     outs:
       - data/processed/train.parquet
       - data/processed/test.parquet
@@ -61,11 +61,25 @@ stages:
       - reports/confusion_matrix_analysis.json:
           cache: false
 
+
+  welch_stats:
+    cmd: python -m billcheck.mlops.welch_stats
+    deps:
+      - data/processed/train.parquet
+      - data/processed/test.parquet
+      - billcheck/mlops/welch_stats.py
+      - billcheck/stats.py
+    metrics:
+      - reports/welch_stats.json:
+          cache: false
+
   drift_stats:
     cmd: python -m billcheck.drift_stats
     deps:
       - data/processed/train.parquet
       - data/processed/test.parquet
+      - data/processed/cms_geo_rates_2023.parquet
+      - data/processed/cms_geo_rates_2024.parquet
       - billcheck/drift_stats.py
     params:
       - drift_stats

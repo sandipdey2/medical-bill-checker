@@ -86,3 +86,20 @@ def test_wrong_dollar_amount_is_still_rejected():
     assert not verdict["passed"]
     assert any(i.startswith("missing_amounts") for i in verdict["issues"])
     assert "1200.00" in verdict["missing_amounts"]
+
+
+
+def test_unexpected_dollar_amount_is_rejected():
+    from billcheck.config import DISCLAIMER
+
+    locked = _locked()
+    letter = (
+        "Please review 99213 billed $175.00 and 71045 billed $1,200.00. "
+        "Billed total: $1,475.00. Please also note a mystery charge of $999.99.\n"
+        "- HPT-MRF: https://www.cms.gov/priorities/key-initiatives/hospital-price-transparency\n\n"
+        f"{DISCLAIMER}"
+    )
+    verdict = rule_review(letter, locked, locked["passages"])
+    assert not verdict["passed"]
+    assert any(i.startswith("unexpected_amounts") for i in verdict["issues"])
+    assert "999.99" in (verdict.get("unexpected_amounts") or [])

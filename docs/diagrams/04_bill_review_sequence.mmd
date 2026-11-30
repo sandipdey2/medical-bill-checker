@@ -29,11 +29,11 @@ sequenceDiagram
             PL->>LLM: Map bill text to JSON schema
             LLM-->>PL: Bill lines or regex fallback
         end
-        par LangGraph fan-out of four specialists
-            PL->>PR: lookup_rate and line_stats
-            PL->>RU: evaluate_bill
-            PL->>CL: score_rows, or evaluate_bill if rule_findings missing
-            PL->>RA: retrieve k = 3, or evaluate_bill if rule_findings missing
+        PL->>RU: evaluate_bill
+        par after rules, same-depth specialists
+            RU->>PR: lookup_rate and line_stats
+            RU->>CL: score_rows using rule_findings
+            RU->>RA: retrieve k = 3 using rule_findings
         end
         PR-->>WR: price_findings
         RU-->>WR: rule_findings

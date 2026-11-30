@@ -18,14 +18,13 @@ flowchart TD
   finalize["finalize"]
   safety_guard -.->|blocked / _route_safety| finalize
   safety_guard -.->|passed / _route_safety| planner
-  planner --> pricing
-  pricing --> writer
-  planner --> rules
-  rules --> writer
-  planner --> classifier
   classifier --> writer
-  planner --> rag
+  planner --> rules
+  pricing --> writer
   rag --> writer
+  rules --> classifier
+  rules --> pricing
+  rules --> rag
   writer --> reviewer
   reviewer -.->|status = revise, under MAX_REVISIONS=2 / _route_review| writer
   reviewer -.->|accepted or human_review / _route_review| finalize

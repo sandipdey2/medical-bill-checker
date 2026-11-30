@@ -1,0 +1,80 @@
+{
+  "geo_2024": {
+    "path": "data/processed/cms_geo_rates_2024.parquet",
+    "bytes": 7035585,
+    "rows": 268350,
+    "n_codes": 9403,
+    "n_geo": 63,
+    "geo_lvl": {
+      "State": 254887,
+      "National": 13463
+    },
+    "source_file": "MUP_PHY_R26_P05_V10_D24_Geo.csv"
+  },
+  "geo_2023": {
+    "path": "data/processed/cms_geo_rates_2023.parquet",
+    "bytes": 7026972,
+    "rows": 268634,
+    "n_codes": 9297,
+    "n_geo": 63,
+    "geo_lvl": {
+      "State": 255256,
+      "National": 13378
+    },
+    "source_file": "MUP_PHY_R25_P05_V20_D23_Geo.csv"
+  },
+  "geo": {
+    "years": [
+      2023,
+      2024
+    ],
+    "descriptors_dropped": [
+      "HCPCS_Desc"
+    ],
+    "source_page": "https://data.cms.gov/provider-summary-by-type-of-service/medicare-physician-other-practitioners/medicare-physician-other-practitioners-by-geography-and-service",
+    "source_urls": {
+      "2024": "https://data.cms.gov/sites/default/files/2026-05/e534c74b-79b8-4892-8a95-5a17e2dfec9f/MUP_PHY_R26_P05_V10_D24_Geo.csv",
+      "2023": "https://data.cms.gov/sites/default/files/2025-04/3b718a11-a28d-4c38-a13b-2c6eeb649980/MUP_PHY_R25_P05_V20_D23_Geo.csv"
+    },
+    "note": "The app and rate lookup load 2024. The 2023 file is used for lagged classifier features and year-over-year drift."
+  },
+  "ncci_ptp": {
+    "path": "data/processed/ncci_ptp.parquet",
+    "bytes": 1021808,
+    "rows": 1732820,
+    "source": "CMS practitioner PTP v323r0, effective 2026-10-01",
+    "source_urls": [
+      "https://www.cms.gov/files/zip/medicare-ncci-2026q4-practitioner-ptp-edits-ccipra-v323r0-f1.zip",
+      "https://www.cms.gov/files/zip/medicare-ncci-2026q4-practitioner-ptp-edits-ccipra-v323r0-f2.zip",
+      "https://www.cms.gov/files/zip/medicare-ncci-2026q4-practitioner-ptp-edits-ccipra-v323r0-f3.zip",
+      "https://www.cms.gov/files/zip/medicare-ncci-2026q4-practitioner-ptp-edits-ccipra-v323r0-f4.zip"
+    ],
+    "kept_columns": [
+      "column_one",
+      "column_two",
+      "modifier_indicator",
+      "effective"
+    ],
+    "dropped": [
+      "PTP Edit Rationale",
+      "deleted edits before 2026-10-01"
+    ]
+  },
+  "ncci_mue": {
+    "path": "data/processed/ncci_mue.parquet",
+    "bytes": 70424,
+    "rows": 15212,
+    "source": "CMS practitioner MUE table, effective 2026-10-01",
+    "source_url": "https://www.cms.gov/files/zip/medicare-ncci-2026-q4-practitioner-services-mue-table.zip",
+    "kept_columns": [
+      "code",
+      "mue",
+      "mai"
+    ],
+    "dropped": [
+      "MUE Rationale"
+    ]
+  },
+  "app_load_bytes_2024_plus_ncci": 8127817,
+  "committed_extract_bytes": 15154789
+}

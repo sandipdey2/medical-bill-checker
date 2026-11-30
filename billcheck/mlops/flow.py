@@ -2,7 +2,7 @@
 
     python -m billcheck.mlops.flow
 
-prepare -> train (MLflow if installed) -> quality gate -> cm_analysis -> drift_stats -> evidently drift -> llm_eval.
+prepare -> train (MLflow if installed) -> quality gate -> welch_stats -> cm_analysis -> drift_stats -> evidently drift -> llm_eval.
 A QualityGateError fails fast and is not retried. No Prefect Cloud is required.
 """
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 from prefect import flow, get_run_logger, task
 
 from billcheck import cm_analysis, drift_stats, llm_eval
-from billcheck.mlops import drift, prepare, quality, train
+from billcheck.mlops import drift, prepare, quality, train, welch_stats
 from billcheck.mlops.quality import QualityGateError
 from billcheck.paths import reports_dir
 
@@ -52,6 +52,11 @@ def quality_task() -> dict:
     return res
 
 
+@task(name="welch-stats", **_retry)
+def welch_task() -> dict:
+    return welch_stats.run()
+
+
 @task(name="cm-analysis", **_retry)
 def cm_task() -> dict:
     return cm_analysis.run()
@@ -78,6 +83,7 @@ def billcheck_mlops_pipeline() -> dict:
     out = {"prepare": prepare_task()}
     out["train"] = train_task()
     out["quality"] = quality_task()
+    out["welch_stats"] = welch_task()
     out["cm_analysis"] = cm_task()
     out["drift_stats"] = drift_stats_task()
     out["drift"] = drift_task()

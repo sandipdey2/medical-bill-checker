@@ -1,38 +1,41 @@
 %% Data and DVC pipeline as implemented in dvc.yaml and scripts/download_data.py.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TD
-  CMS["Official CMS program pages and PUF URLs"]
-  DL["scripts/download_data.py\n--list, optional download"]
-  RAW["data/raw/  gitignored\nNOT a DVC dependency"]
-  SAMPLES["Committed data/samples/\nrates.csv, ncci_*_sample.csv,\nhcpcs_level2_sample.csv,\nicd10cm_sample.csv,\nbilling_rules.csv,\nsynthetic_bills.*"]
-  SYNTH["billcheck.synth.generate_bills\nparams.prepare.n_synthetic = 80\nseed 42"]
+  CMS["Official CMS geo CSVs 2023/2024\nand practitioner NCCI PTP/MUE zips"]
+  DL["scripts/download_data.py\n--physician-geo --ncci-practitioner"]
+  RAW["data/raw/  gitignored\nDVC-tracked pointers"]
+  BUILD["scripts/build_cms_extract.py\ndrop HCPCS_Desc and NCCI rationale"]
+  EXTRACT["Committed data/processed/\ncms_geo_rates_2023/2024.parquet\nncci_ptp.parquet, ncci_mue.parquet"]
+  SAMPLES["data/samples/\nHCPCS II / ICD-10-CM,\nbilling_rules.csv,\nsynthetic bills for e2e only"]
 
-  PREP["DVC prepare\nbillcheck.mlops.prepare\nfeatures + rule labels y"]
+  PREP["DVC prepare\n2023 features + 2024 labels\nstate-group split, train-only p90"]
   TRAINP["data/processed/train.parquet"]
   TESTP["data/processed/test.parquet"]
   SUM["data/processed/prepare_summary.json"]
 
-  TRAIN["DVC train\nStandardScaler + LogisticRegression\noptional MLflow C grid"]
+  TRAIN["DVC train\nStandardScaler + LogisticRegression\nGroupKFold by state to choose C"]
   MODEL["models/flag_classifier.joblib"]
   META["models/flag_classifier_meta.json"]
   TMET["reports/train_metrics.json"]
 
-  QUAL["DVC quality\nmin_recall 0.80, min_precision 0.70,\nmin_roc_auc 0.80"]
+  QUAL["DVC quality\nmin_recall 0.80, min_precision 0.12,\nmin_roc_auc 0.80"]
   QREP["reports/quality.json"]
+  WELCH["DVC welch_stats\nutilization, not the label ratio"]
+  WREP["reports/welch_stats.json"]
   CM["DVC cm_analysis\nWilson, bootstrap, ECE"]
   CMREP["reports/confusion_matrix_analysis.json"]
-  DS["DVC drift_stats\nKS, PSI, chi-square, BH"]
+  DS["DVC drift_stats\n2023 vs 2024 CMS geo, PSI/KS"]
   DSREP["reports/drift_stats.json"]
   EV["DVC drift\nEvidently when installed"]
   EVREP["reports/drift_summary.json"]
-  LLM["DVC llm_eval\nextraction, planted-flag P/R,\ngrounding, safety red-team"]
+  LLM["DVC llm_eval\nsynthetic bills, e2e only"]
   LLMREP["reports/llm_eval.json"]
 
   CMS --> DL
-  DL -.-> RAW
-  SAMPLES --> PREP
-  SYNTH --> PREP
-  SAMPLES --> SYNTH
+  DL --> RAW
+  RAW --> BUILD
+  BUILD --> EXTRACT
+  EXTRACT --> PREP
   PREP --> TRAINP
   PREP --> TESTP
   PREP --> SUM
@@ -44,15 +47,17 @@ flowchart TD
   MODEL --> QUAL
   TESTP --> QUAL
   QUAL --> QREP
+  TRAINP --> WELCH
+  TESTP --> WELCH
+  WELCH --> WREP
   MODEL --> CM
   TESTP --> CM
   CM --> CMREP
-  TRAINP --> DS
-  TESTP --> DS
+  EXTRACT --> DS
   DS --> DSREP
   TRAINP --> EV
   TESTP --> EV
   EV --> EVREP
   MODEL --> LLM
-  SYNTH --> LLM
+  SAMPLES --> LLM
   LLM --> LLMREP

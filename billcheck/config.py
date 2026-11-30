@@ -31,6 +31,8 @@ FORBIDDEN_PHRASES = (
 
 DEFAULT_RATIO_FLAG = 3.0
 DEFAULT_ROBUST_Z_FLAG = 3.0
+# Defaults used when params.yaml is absent. Runtime helpers below read the
+# `reviewer` block of params.yaml when it is present.
 MAX_REVISIONS = 2
 GROUNDING_FLOOR = 0.4
 SEED = 42
@@ -116,3 +118,13 @@ def load_params() -> dict:
 def params_section(name: str) -> dict:
     block = load_params().get(name) or {}
     return block if isinstance(block, dict) else {}
+
+
+def max_revisions() -> int:
+    raw = params_section("reviewer").get("max_revisions")
+    return int(raw) if raw is not None else int(MAX_REVISIONS)
+
+
+def grounding_floor() -> float:
+    raw = params_section("reviewer").get("grounding_floor")
+    return float(raw) if raw is not None else float(GROUNDING_FLOOR)

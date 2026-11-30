@@ -72,3 +72,28 @@ def test_fake_llm_comma_dollars_are_approved(sample_bill_text, monkeypatch):
     assert (result.get("review") or {}).get("passed")
     letter = result.get("letter") or ""
     assert "$1,200.00" in letter or "$1,490.00" in letter
+
+
+
+def test_locked_table_uses_pricing_dollar_strings(sample_bill_text, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    result = run_review(text=sample_bill_text, use_llm=False)
+    locked = result.get("locked") or {}
+    findings = result.get("price_findings") or {}
+    priced_lines = findings.get("lines") if isinstance(findings, dict) else findings
+    assert priced_lines
+    # Pricing findings carry CMS allowed amounts; the locked table should copy those dollar values.
+    assert locked.get("lines")
+    # Every locked line that was priced should carry the CMS allowed amount from the pricing agent.
+    priced_allowed = {}
+    for row in priced_lines:
+        rate = row.get("rate") or {}
+        allowed = rate.get("medicare_avg_allowed")
+        if allowed is not None:
+            priced_allowed[row.get("line_id")] = float(allowed)
+    assert priced_allowed, priced_lines[0]
+    for row in locked.get("lines") or []:
+        lid = row.get("line_id")
+        if lid in priced_allowed:
+            assert row.get("medicare_avg_allowed") is not None
+            assert abs(float(row["medicare_avg_allowed"]) - priced_allowed[lid]) < 1e-6

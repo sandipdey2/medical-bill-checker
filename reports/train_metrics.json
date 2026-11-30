@@ -1,48 +1,32 @@
 {
-  "roc_auc": 0.9430740037950663,
-  "average_precision": 0.97702834799609,
-  "precision": 1.0,
-  "recall": 0.8387096774193549,
-  "f1": 0.9122807017543859,
-  "accuracy": 0.8958333333333334,
-  "threshold": 0.40554308719643195,
-  "n": 48,
-  "C": 0.25,
+  "roc_auc": 0.8087420825048639,
+  "average_precision": 0.26125615045753775,
+  "precision": 0.15296534017971758,
+  "recall": 0.8227009113504556,
+  "f1": 0.2579667474887426,
+  "accuracy": 0.6605933378223156,
+  "threshold": 0.4057446588566071,
+  "n": 50494,
+  "C": 4.0,
+  "cv_roc_auc": 0.8073542004955077,
+  "selection": "groupkfold_cv_roc_auc_on_train_states",
   "model_path": "/workspace/medical-bill-checker/models/flag_classifier.joblib",
   "mlflow": false,
   "compared": [
     {
-      "roc_auc": 0.9430740037950663,
-      "average_precision": 0.97702834799609,
-      "precision": 1.0,
-      "recall": 0.8387096774193549,
-      "f1": 0.9122807017543859,
-      "accuracy": 0.8958333333333334,
-      "threshold": 0.40554308719643195,
-      "n": 48,
-      "C": 0.25
+      "C": 0.25,
+      "cv_roc_auc": 0.8072716436895628,
+      "n_cv_splits": 5
     },
     {
-      "roc_auc": 0.9430740037950663,
-      "average_precision": 0.97702834799609,
-      "precision": 1.0,
-      "recall": 0.8387096774193549,
-      "f1": 0.9122807017543859,
-      "accuracy": 0.8958333333333334,
-      "threshold": 0.3973284556814656,
-      "n": 48,
-      "C": 1.0
+      "C": 1.0,
+      "cv_roc_auc": 0.8073378017137871,
+      "n_cv_splits": 5
     },
     {
-      "roc_auc": 0.9430740037950663,
-      "average_precision": 0.97702834799609,
-      "precision": 1.0,
-      "recall": 0.8387096774193549,
-      "f1": 0.9122807017543859,
-      "accuracy": 0.8958333333333334,
-      "threshold": 0.39108527956788725,
-      "n": 48,
-      "C": 4.0
+      "C": 4.0,
+      "cv_roc_auc": 0.8073542004955077,
+      "n_cv_splits": 5
     }
   ]
 }

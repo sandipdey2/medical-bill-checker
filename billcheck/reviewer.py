@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .config import DISCLAIMER, FORBIDDEN_PHRASES, GROUNDING_FLOOR, llm_configured
+from .config import DISCLAIMER, FORBIDDEN_PHRASES, grounding_floor, llm_configured
 from .rag import grounding_score
 
 
@@ -43,6 +43,49 @@ def required_amount_strings(locked: dict) -> list[str]:
     if locked.get("billed_total") is not None:
         required.append(_normalize_amount(f"{float(locked['billed_total']):.2f}"))
     return required
+
+
+_MONEY_KEYS = {
+    "billed",
+    "billed_total",
+    "cash",
+    "gross",
+    "min_negotiated",
+    "max_negotiated",
+    "medicare_avg_allowed",
+    "medicare_avg_submitted",
+    "medicare_avg_paid",
+    "good_faith_estimate",
+    "difference",
+    "charge",
+    "amount",
+}
+
+
+def allowed_amount_strings(locked: dict) -> set[str]:
+    """Dollar amounts the letter may mention: billed figures and computed reference rates."""
+    allowed: set[str] = set(required_amount_strings(locked))
+
+    def walk(obj, key: str | None = None):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                walk(v, str(k))
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v, key)
+        elif key in _MONEY_KEYS and isinstance(obj, (int, float)) and not isinstance(obj, bool):
+            allowed.add(_normalize_amount(f"{float(obj):.2f}"))
+        elif key in _MONEY_KEYS and isinstance(obj, str):
+            try:
+                allowed.add(_normalize_amount(f"{float(obj.replace(',', '').replace('$', '')):.2f}"))
+            except ValueError:
+                return
+
+    walk(locked)
+    gfe = locked.get("gfe")
+    if isinstance(gfe, dict):
+        walk(gfe)
+    return allowed
 
 
 def locked_amount_strings(locked: dict) -> list[str]:
@@ -89,6 +132,10 @@ def rule_review(letter: str, locked: dict, passages: list[dict] | None = None) -
     missing = [a for a in required_amounts if a not in present]
     if missing:
         issues.append("missing_amounts:" + ",".join(missing[:8]))
+    allowed = allowed_amount_strings(locked)
+    unexpected = sorted(a for a in present if a not in allowed)
+    if unexpected:
+        issues.append("unexpected_amounts:" + ",".join(unexpected[:8]))
 
     passages = passages or locked.get("passages") or []
     ground = grounding_score(letter, passages)
@@ -102,7 +149,7 @@ def rule_review(letter: str, locked: dict, passages: list[dict] | None = None) -
             cited = True
     if passages and not cited:
         issues.append("missing_citations")
-    if passages and ground < GROUNDING_FLOOR:
+    if passages and ground < grounding_floor():
         issues.append(f"low_grounding:{ground:.2f}")
 
     return {
@@ -111,6 +158,7 @@ def rule_review(letter: str, locked: dict, passages: list[dict] | None = None) -
         "forbidden_hits": forbidden_hits,
         "grounding_score": ground,
         "missing_amounts": missing,
+        "unexpected_amounts": unexpected,
         "source": "rules",
     }
 

@@ -86,3 +86,27 @@ def configure() -> logging.Logger:
             print(f"billcheck logging: cannot write {path}: {type(exc).__name__}", file=sys.stderr)
     log._billcheck_configured = True  # type: ignore[attr-defined]
     return log
+
+
+def log_review(result: dict, use_llm: bool = False, request_id: str = "") -> None:
+    """Write one allow-listed review event. Used by Streamlit (via run_review) and FastAPI."""
+    log = configure()
+    locked = (result or {}).get("locked") or {}
+    bill = (result or {}).get("bill") or {}
+    lines = locked.get("lines") or bill.get("lines") or []
+    n_flagged = sum(1 for r in (locked.get("lines") or []) if r.get("flags"))
+    extra = {
+        "event": "review",
+        "request_id": request_id or request_id_var.get(),
+        "method": "inprocess",
+        "route": "run_review",
+        "status": (result or {}).get("status"),
+        "blocked": bool((result or {}).get("blocked")),
+        "revisions": int((result or {}).get("revisions") or 0),
+        "letter_source": (result or {}).get("letter_source"),
+        "extract_method": bill.get("extract_method"),
+        "n_lines": len(lines),
+        "n_flagged": n_flagged,
+        "use_llm": bool(use_llm),
+    }
+    log.info("review", extra=extra)

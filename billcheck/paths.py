@@ -25,3 +25,13 @@ def models_dir() -> Path:
 
 def reports_dir() -> Path:
     return repo_root() / "reports"
+
+
+def processed_dir() -> Path:
+    p = repo_root() / "data" / "processed"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def raw_dir() -> Path:
+    return repo_root() / "data" / "raw"

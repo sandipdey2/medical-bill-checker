@@ -15,6 +15,10 @@ from .stats import line_stats, ratio
 
 @lru_cache(maxsize=1)
 def load_ptp() -> pd.DataFrame:
+    from .cms_data import extract_available, load_ptp as load_cms_ptp
+
+    if extract_available() and (samples_dir().parent / "processed" / "ncci_ptp.parquet").is_file():
+        return load_cms_ptp()
     path = samples_dir() / "ncci_ptp_sample.csv"
     df = pd.read_csv(path, comment="#")
     df["column_one"] = df["column_one"].astype(str).str.strip().str.upper()
@@ -25,6 +29,10 @@ def load_ptp() -> pd.DataFrame:
 
 @lru_cache(maxsize=1)
 def load_mue() -> pd.DataFrame:
+    from .cms_data import extract_available, load_mue as load_cms_mue
+
+    if extract_available() and (samples_dir().parent / "processed" / "ncci_mue.parquet").is_file():
+        return load_cms_mue()
     path = samples_dir() / "ncci_mue_sample.csv"
     df = pd.read_csv(path, comment="#")
     df["code"] = df["code"].astype(str).str.strip().str.upper()
@@ -38,9 +46,36 @@ def _thresholds() -> tuple[float, float]:
 
 
 def _ptp_hits(bill: Bill) -> list[dict]:
-    table = load_ptp()
+    from .cms_data import extract_available, ptp_index
+
     codes = {ln.code: ln for ln in bill.lines}
     hits = []
+    if extract_available():
+        idx = ptp_index()
+        seen = set()
+        for one, ln_one in codes.items():
+            for two, modifier in idx.get(one, []):
+                if two not in codes:
+                    continue
+                key = (one, two)
+                if key in seen:
+                    continue
+                seen.add(key)
+                ln = codes[two]
+                allowed = modifier == 1 and bool(ln.modifiers)
+                if not allowed:
+                    hits.append(
+                        {
+                            "rule_id": "PTP",
+                            "column_one": one,
+                            "column_two": two,
+                            "modifier_indicator": modifier,
+                            "line_id": ln.line_id,
+                            "note": "CMS practitioner PTP (code numbers only)",
+                        }
+                    )
+        return hits
+    table = load_ptp()
     for _, row in table.iterrows():
         one, two = row["column_one"], row["column_two"]
         if one in codes and two in codes:
@@ -100,9 +135,9 @@ def _duplicate_hits(bill: Bill) -> list[dict]:
     return hits
 
 
-def evaluate_line(line: LineItem, hospital_name: str = "") -> dict:
+def evaluate_line(line: LineItem, hospital_name: str = "", state: str = "") -> dict:
     ratio_flag, z_flag = _thresholds()
-    rate = lookup_rate(line.code, hospital_name=hospital_name)
+    rate = lookup_rate(line.code, hospital_name=hospital_name, state=state)
     stats = line_stats(line.code, line.charge)
     flags: list[str] = []
     details: dict = {
@@ -161,7 +196,7 @@ def evaluate_bill(bill: Bill) -> dict:
     ptp = _ptp_hits(bill)
     mue = _mue_hits(bill)
     dups = _duplicate_hits(bill)
-    line_results = [evaluate_line(ln, hospital_name=bill.hospital_name) for ln in bill.lines]
+    line_results = [evaluate_line(ln, hospital_name=bill.hospital_name, state=getattr(bill, 'state', '') or '') for ln in bill.lines]
     ptp_ids = {h["line_id"] for h in ptp}
     mue_ids = {h["line_id"] for h in mue}
     dup_ids = {h["line_id"] for h in dups}

@@ -7,7 +7,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from .classifier import score_rows
-from .config import MAX_REVISIONS, apply_streamlit_secrets, load_dotenv_if_present
+from .config import apply_streamlit_secrets, load_dotenv_if_present, max_revisions
 from .extract import Bill, extract_bill
 from .rag import query_from_flags, retrieve
 from .reviewer import review as review_letter
@@ -82,7 +82,13 @@ def planner(state: BillState) -> dict[str, Any]:
         "rule_review",
     ]
     use_llm = bool(state.get("use_llm"))
-    bill = extract_bill(text=state.get("redacted_text") or state.get("raw_text"), pdf_path=state.get("pdf_path") or None, use_llm=use_llm)
+    # Prefer already-redacted text so a PDF is not re-read raw into the LLM.
+    text = state.get("redacted_text") or state.get("raw_text") or ""
+    bill = extract_bill(
+        text=text or None,
+        pdf_path=None if str(text).strip() else (state.get("pdf_path") or None),
+        use_llm=use_llm,
+    )
     return {"plan": plan, "bill": bill.model_dump(), "status": "planned"}
 
 
@@ -93,7 +99,7 @@ def pricing_agent(state: BillState) -> dict[str, Any]:
     bill = Bill.model_validate(state["bill"])
     rows = []
     for ln in bill.lines:
-        rate = lookup_rate(ln.code, hospital_name=bill.hospital_name) or {}
+        rate = lookup_rate(ln.code, hospital_name=bill.hospital_name, state=getattr(bill, "state", "") or "") or {}
         stats = line_stats(ln.code, ln.charge)
         rows.append(
             {
@@ -118,13 +124,18 @@ def rules_agent(state: BillState) -> dict[str, Any]:
 
 
 def classifier_agent(state: BillState) -> dict[str, Any]:
-    rules = state.get("rule_findings") or evaluate_bill(Bill.model_validate(state["bill"]))
-    scored = score_rows(rules)
+    rules = state.get("rule_findings")
+    if not rules:
+        raise RuntimeError("classifier requires rule_findings computed by the rules node")
+    bill_state = ((state.get("bill") or {}).get("state") or "")
+    scored = score_rows(rules, state=bill_state)
     return {"classifier_findings": {"lines": scored, "model": "StandardScaler+LogisticRegression"}}
 
 
 def rag_agent(state: BillState) -> dict[str, Any]:
-    rules = state.get("rule_findings") or evaluate_bill(Bill.model_validate(state["bill"]))
+    rules = state.get("rule_findings")
+    if not rules:
+        raise RuntimeError("rag requires rule_findings computed by the rules node")
     query = query_from_flags(rules)
     passages = retrieve(query, k=3)
     return {"rag_findings": {"query": query, "passages": passages}}
@@ -135,10 +146,13 @@ def _build_locked(state: BillState) -> dict:
     rules = state.get("rule_findings") or {}
     passages = (state.get("rag_findings") or {}).get("passages") or []
     scored = {r["line_id"]: r for r in (state.get("classifier_findings") or {}).get("lines") or []}
+    priced = {r["line_id"]: r for r in (state.get("price_findings") or {}).get("lines") or []}
     locked_lines = []
     for row in rules.get("line_results") or []:
-        rate = row.get("rate") or {}
-        stats = row.get("stats") or {}
+        price = priced.get(row.get("line_id")) or {}
+        # Pricing agent is the source of dollar strings and z-scores in the locked table.
+        rate = (price.get("rate") if price else None) or row.get("rate") or {}
+        stats = (price.get("stats") if price else None) or row.get("stats") or {}
         locked_lines.append(
             {
                 "line_id": row.get("line_id"),
@@ -147,17 +161,20 @@ def _build_locked(state: BillState) -> dict:
                 "billed": row.get("billed"),
                 "flags": row.get("flags") or [],
                 "cash": (rate or {}).get("cash"),
+                "gross": (rate or {}).get("gross"),
+                "min_negotiated": (rate or {}).get("min_negotiated"),
                 "max_negotiated": (rate or {}).get("max_negotiated"),
                 "medicare_avg_allowed": (rate or {}).get("medicare_avg_allowed"),
                 "medicare_avg_submitted": (rate or {}).get("medicare_avg_submitted"),
+                "medicare_avg_paid": (rate or {}).get("medicare_avg_paid"),
                 "year": (rate or {}).get("year"),
                 "geography": (rate or {}).get("geography"),
                 "robust_z": stats.get("robust_z_vs_submitted") or stats.get("robust_z"),
                 "flag_probability": (scored.get(row.get("line_id")) or {}).get("flag_probability"),
-                "description_as_billed": next(
+                "description_as_billed": (price.get("description_as_billed") or next(
                     (ln.get("description_as_billed") for ln in (bill.get("lines") or []) if ln.get("line_id") == row.get("line_id")),
                     "",
-                ),
+                )),
             }
         )
     return {
@@ -195,7 +212,7 @@ def reviewer_agent(state: BillState) -> dict[str, Any]:
     revisions = int(state.get("revisions") or 0)
     if verdict["passed"]:
         return {"review": verdict, "status": "accepted", "feedback": ""}
-    if revisions >= MAX_REVISIONS:
+    if revisions >= max_revisions():
         letter = template_letter(locked, feedback="; ".join(verdict.get("issues") or []))
         return {
             "review": {**verdict, "capped": True},
@@ -239,10 +256,15 @@ def build_graph():
 
     graph.add_edge(START, "safety_guard")
     graph.add_conditional_edges("safety_guard", _route_safety, {"planner": "planner", "finalize": "finalize"})
-    # Fan-out: the four specialists run after the planner. Writer waits for all of them.
-    for node in ("pricing", "rules", "classifier", "rag"):
-        graph.add_edge("planner", node)
-        graph.add_edge(node, "writer")
+    # Rules first so rule_findings exist once. Then pricing, classifier, and
+    # rag run in parallel (same path length) and fan in to the writer.
+    graph.add_edge("planner", "rules")
+    graph.add_edge("rules", "pricing")
+    graph.add_edge("rules", "classifier")
+    graph.add_edge("rules", "rag")
+    graph.add_edge("pricing", "writer")
+    graph.add_edge("classifier", "writer")
+    graph.add_edge("rag", "writer")
     graph.add_edge("writer", "reviewer")
     graph.add_conditional_edges("reviewer", _route_review, {"writer": "writer", "finalize": "finalize"})
     graph.add_edge("finalize", END)
@@ -282,10 +304,13 @@ def run_review(text: str = "", pdf_path: str | None = None, use_llm: bool | None
         "feedback": "",
         "status": "started",
     }
+    from .logging_config import log_review
+
     try:
         with arize_tracing.review_span() as span:
             result = get_graph().invoke(initial)
             span.annotate(result)
+        log_review(result, use_llm=bool(use_llm), request_id=rid)
     finally:
         request_id_var.reset(token)
     return result

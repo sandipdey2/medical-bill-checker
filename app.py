@@ -59,7 +59,7 @@ def _fmt_money(v):
 
 
 st.title("Medical Bill & Insurance Claim Checker")
-st.caption("Educational review of itemized bills against sample public-style reference rates and coding edits.")
+st.caption("Educational review of itemized bills against CMS geography-and-service rates and official practitioner NCCI edits (code numbers only).")
 st.info(DISCLAIMER)
 
 has_key = llm_configured()
@@ -75,7 +75,7 @@ with st.sidebar:
         "On Streamlit Community Cloud, add `OPENAI_API_KEY` and optional `OPENAI_BASE_URL` "
         "under **App settings → Secrets**. The graph still runs without a key."
     )
-    st.markdown("Sample data only — fictional hospitals, no real patient information.")
+    st.markdown("Rates and NCCI edits come from a committed public CMS extract (no CPT descriptors). Do not paste real patient bills. The prefilled example is fictional.")
 
 tab_text, tab_pdf = st.tabs(["Paste a bill", "Upload a PDF"])
 text = ""

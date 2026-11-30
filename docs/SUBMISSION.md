@@ -9,14 +9,14 @@ This document maps a typical Udacity capstone rubric to files in this repository
 | Rubric-style expectation | Where it lives | What the code actually does |
 | --- | --- | --- |
 | Problem, users, and honest scope | `README.md`, `docs/proposal.md` | Educational bill review; flags are not legal overcharge findings |
-| Public data, no unsanctioned private datasets | `data/samples/`, `scripts/download_data.py` | Committed samples only; official URLs listed, large PUFs not in git |
-| Data wrangling / feature tables | `billcheck/mlops/prepare.py`, `data/processed/` (after `dvc repro`) | Synthetic bills → feature rows for the classifier |
+| Public data, no unsanctioned private datasets | `data/processed/`, `docs/DATA_CARD.md`, `scripts/download_data.py` | Committed CMS / NCCI extract (no descriptors); raw files DVC-tracked |
+| Data wrangling / feature tables | `billcheck/mlops/prepare.py`, `data/processed/` | Real CMS 2023 features and 2024 markup-outlier labels, state-group split |
 | Statistics (P2) | `billcheck/stats.py`, `billcheck/cm_analysis.py`, `billcheck/drift_stats.py` | z / robust z, Welch t, Wilson intervals, bootstrap, ECE, KS, PSI, chi-square, BH |
-| Supervised model (P3) | `billcheck/classifier.py`, `billcheck/mlops/train.py`, `models/flag_classifier.joblib` | StandardScaler + LogisticRegression, class_weight=balanced, C comparison in MLflow when installed |
+| Supervised model (P3) | `billcheck/classifier.py`, `billcheck/mlops/train.py`, `models/flag_classifier.joblib` | StandardScaler + LogisticRegression on real CMS rows; C chosen by GroupKFold on training states |
 | Generative / synthetic testing (P5) | `billcheck/synth.py` | Template bills with planted labels; optional tiny NumPy MLP GAN on amount vectors |
-| Agentic application (P6) | `billcheck/agents.py`, `safety.py`, `rag.py`, `reviewer.py`, `writer.py` | LangGraph with a rule guard, closed-tool planner, parallel specialists, locked-table writer, rule reviewer |
+| Agentic application (P6) | `billcheck/agents.py`, `safety.py`, `rag.py`, `reviewer.py`, `writer.py` | LangGraph with a rule guard, closed-tool planner, rules first, then pricing, classifier, and RAG in parallel, locked-table writer, rule reviewer |
 | LLM use | `billcheck/extract.py`, `writer.py`, `reviewer.py` | gpt-4o-mini only, when `OPENAI_API_KEY` is set; otherwise regex + template |
-| Evaluation | `billcheck/llm_eval.py`, `reports/llm_eval.json`, `reports/confusion_matrix_analysis.json` | Extraction accuracy, flag P/R vs planted labels, grounding, safety red-team |
+| Evaluation | `reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `billcheck/llm_eval.py` | Classifier metrics on held-out CMS states; llm_eval is synthetic e2e only |
 | Application UI / API | `app.py`, `billcheck/api.py` | Streamlit in-process graph; optional FastAPI |
 | Reproducible pipeline | `dvc.yaml`, `params.yaml`, `billcheck/mlops/` | Local DVC stages and an optional Prefect flow |
 | Monitoring | `billcheck/logging_config.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs; Loki/Grafana configs. Compose was not run in the build environment |
@@ -28,9 +28,9 @@ This document maps a typical Udacity capstone rubric to files in this repository
 | Module | Role |
 | --- | --- |
 | `billcheck/extract.py` | PDF text (pypdf) + regex parser; optional LangChain gpt-4o-mini JSON extraction |
-| `billcheck/rates.py` | Sample rate table lookup by code number; public HCPCS II / ICD-10-CM descriptions only |
+| `billcheck/rates.py` | CMS geography rate lookup by code number and state, with sample-table fallback |
 | `billcheck/stats.py` | z-score, robust z (MAD), Welch t-test |
-| `billcheck/rules.py` | Illustrative PTP/MUE, cash/max-negotiated/ratio/robust-z/duplicate flags |
+| `billcheck/rules.py` | Official practitioner PTP/MUE (code numbers only), ratio/robust-z/duplicate flags |
 | `billcheck/classifier.py` | sklearn pipeline used as a secondary score |
 | `billcheck/synth.py` | Labeled synthetic bills + optional MLP GAN |
 | `billcheck/rag.py` | TF-IDF retrieval over paraphrased passages with URLs |
@@ -43,28 +43,30 @@ This document maps a typical Udacity capstone rubric to files in this repository
 | `billcheck/tracing.py` / `arize_tracing.py` | Env-gated LangSmith / Arize; no-op without keys or packages |
 | `billcheck/cm_analysis.py` | Confusion matrix, Wilson, bootstrap, ECE, optional plots |
 | `billcheck/drift_stats.py` | KS, PSI, chi-square, BH; watch vs alert rule |
-| `billcheck/llm_eval.py` | End-to-end educational metrics on synthetic bills |
+| `billcheck/llm_eval.py` | End-to-end educational metrics on synthetic bills only |
 | `billcheck/mlops/*` | prepare, train, quality, Evidently drift, Prefect flow/deploy |
 | `app.py` | Streamlit Community Cloud entrypoint |
 
-## Model card — flag classifier
+## Model card — markup-outlier classifier
 
 - **Type:** `sklearn.pipeline.Pipeline` with `StandardScaler` then `LogisticRegression(max_iter=1000, random_state=42, class_weight="balanced")`.
-- **Task:** Predict whether a line would be flagged by the rule engine (secondary score only).
-- **Features:** billed-to-allowed ratio, billed-to-cash ratio, robust z, units, units/MUE, PTP hit, duplicate hit. See `billcheck.classifier.FEATURE_NAMES`.
-- **Training data:** Synthetic bills from `billcheck.synth` (`seed=42`), labels from `evaluate_bill`. No real patient bills.
+- **Task:** Predict whether a real CMS (state, code, place-of-service) row is a **markup outlier**: the 2024 submitted-to-allowed ratio is above the training-state 90th percentile for that code. This is not a legal overcharge label. The displayed bill flag remains the rule engine; the model is a secondary `flag_probability`.
+- **Features (2023 only):** `log_tot_services`, `log_tot_providers`, `log_tot_benes`, `bene_day_share`, `place_facility`, `drug_flag`, `is_hcpcs_ii`, `log_national_services`, `lag_ratio`. See `billcheck.classifier.FEATURE_NAMES`. `lag_ratio` is the 2023 submitted-to-allowed ratio (last year's markup), not the 2024 label. 2024 submitted, allowed, paid, and ratio values are not features, so the feature vector does not trivially encode the label.
+- **Training data:** Official CMS Medicare Physician & Other Practitioners by Geography and Service, 2023 features joined to 2024 labels. US states, DC, Puerto Rico, Guam, and the Virgin Islands. No real patient bills. Split: entire states held out (`test_size=0.25`, stratified by census region, `seed=42`); the percentile is computed on training states only, so evaluation is on unseen geographies. 173,716 train rows (40 states, positive rate 0.109) and 50,494 test rows (14 states, positive rate 0.073). The positive-rate gap is expected because the cutoff comes from training states.
 - **Artifact:** `models/flag_classifier.joblib` (committed so Streamlit Cloud does not retrain).
-- **Threshold:** Chosen on the training set in `billcheck/mlops/train.py`: the highest F1 among candidate cuts with recall ≥ `evaluate.min_recall` (0.80), otherwise maximum F1. The chosen value and `C` are written to `models/flag_classifier_meta.json`. The committed artifact uses threshold ≈ 0.4055 and `C=0.25`. `params.yaml` `train.threshold: 0.5` is only the fallback when that meta file is absent. The quality and `cm_analysis` stages read the meta threshold. The app does not apply this cutoff to displayed flags; it shows rule-engine flags and the raw `flag_probability`.
+- **Threshold and C:** `C` is chosen by 5-fold GroupKFold ROC-AUC on training states only (`C=4.0`, CV ROC-AUC ≈ 0.807). The threshold is chosen on the training set: the highest F1 among candidate cuts with recall ≥ 0.80. The committed artifact uses threshold ≈ 0.4057. `params.yaml` `train.threshold: 0.5` is only the fallback when the meta file is absent. The app does not apply this cutoff to displayed flags.
+- **Quality floors:** recall ≥ 0.80, ROC-AUC ≥ 0.80, and precision ≥ 0.12. The precision floor is honest for a recall-oriented operating point on a ~7–11% class; a 0.70 precision floor would abandon the recall goal.
+- **Held-out metrics (14 test states, n=50,494):** ROC-AUC 0.809, average precision 0.261, precision 0.153, recall 0.823, F1 0.258, accuracy 0.661. Confusion matrix: TP 2,979, FP 16,496, FN 642, TN 30,377. ECE 0.328. These numbers replace the earlier synthetic-bill classifier (which was a different task: rediscovering rule flags on 48 lines).
 - **Intended use:** Research/demo scoring next to the rule table. Not a payment-integrity production model.
 - **Out of scope:** Commercial adjudication, fraud determination, CPT coding advice.
-- **Metrics:** Written to `reports/train_metrics.json` and `reports/confusion_matrix_analysis.json` when the DVC/train stage is run. Re-run locally rather than treating a stale file as production evidence.
-- **Risks:** Labels are rule-derived, so the model mostly rediscovers the rules. Performance on real typography and real payer contracts is unknown.
+- **Risks:** `lag_ratio` is a strong and legitimate lagged predictor; utilization features alone were only slightly above chance (ROC-AUC ≈ 0.57). Performance is for state-level CMS averages, not individual claims or typography.
 
 ## Limitations
 
-- Sample rate and NCCI tables are **synthetic or illustrative**, not official CMS extract files.
-- Medicare-like columns in `rates.csv` are invented sample benchmarks with a `source=synthetic_sample` field.
-- No real labeled overcharge data exist in public form; evaluation uses planted issues and rule labels.
+- Classifier labels are markup-outlier percentiles on public CMS geography rows, not adjudicated overcharges.
+- Synthetic bills are used only for end-to-end extraction and letter tests, clearly labeled as such in `llm_eval`.
+- Cash / hospital-negotiated amounts are not present on CMS geography rows, so those particular rule flags do not fire on the official extract.
+- Hospital machine-readable files were optional and are not built.
 - Text-based PDFs only; there is no OCR.
 - The LLM, when used, is gpt-4o-mini only.
 - CPT descriptors are not redistributed.

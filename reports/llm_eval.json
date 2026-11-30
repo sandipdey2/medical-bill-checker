@@ -1,20 +1,21 @@
 {
   "extraction": {
-    "n_predicted_lines": 96,
+    "n_predicted_lines": 88,
     "code_match": 1.0,
     "units_match_given_code": 1.0,
-    "charge_match_given_code": 0.9583333333333334,
+    "charge_match_given_code": 1.0,
     "methods": {
       "regex": 40
     },
-    "used_llm": false
+    "used_llm": false,
+    "matcher": "position_or_code_units_charge"
   },
   "flags_vs_planted": {
     "tp": 32,
-    "fp": 29,
+    "fp": 25,
     "fn": 0,
-    "tn": 35,
-    "precision": 0.5245901639344263,
+    "tn": 39,
+    "precision": 0.5614035087719298,
     "recall": 1.0
   },
   "letters": {

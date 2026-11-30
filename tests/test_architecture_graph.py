@@ -58,10 +58,23 @@ def test_export_graph_matches_compiled_graph():
     got_conditional = {(e["source"], e["target"]) for e in spec["edges"] if e["conditional"]}
     assert got_conditional == expected_conditional
 
-    # Fan-out: every specialist is reachable from planner and writes to writer.
-    for node in spec["specialists"]:
-        assert {"source": "planner", "target": node, "conditional": False} in spec["edges"]
-        assert {"source": node, "target": "writer", "conditional": False} in spec["edges"]
+    # Rules first; pricing, classifier, and rag fan out at the same depth, then writer.
+    got_uncond = {(e["source"], e["target"]) for e in spec["edges"] if not e["conditional"]}
+    for pair in (
+        ("planner", "rules"),
+        ("rules", "pricing"),
+        ("rules", "classifier"),
+        ("rules", "rag"),
+        ("pricing", "writer"),
+        ("classifier", "writer"),
+        ("rag", "writer"),
+        ("writer", "reviewer"),
+    ):
+        assert pair in got_uncond, pair
+    assert ("planner", "pricing") not in got_uncond
+    assert ("planner", "classifier") not in got_uncond
+    assert ("planner", "rag") not in got_uncond
+    assert ("rules", "writer") not in got_uncond
 
 
 def test_exported_mmd_is_fresh_and_lists_every_node():
