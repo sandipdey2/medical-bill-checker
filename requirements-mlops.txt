@@ -15,7 +15,5 @@ dvc==3.63.0
 prefect==3.4.23
 evidently==0.7.14
 statsmodels==0.14.5
-# Observability (env-gated in code; no-op when packages or keys are missing)
-langsmith==0.4.44
-arize-otel==0.8.3
-openinference-instrumentation-langchain==0.1.51
+# Tracing packages now live in requirements.txt (lean, env-gated); see requirements-observability.txt
+# for the optional local Phoenix server and the raw OpenAI instrumentor.

@@ -1,0 +1,6 @@
+# Optional, heavier observability extras. NOT needed on Streamlit Community Cloud.
+#   pip install -r requirements.txt -r requirements-observability.txt
+# Local Phoenix UI/collector: `phoenix serve`, then PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006
+arize-phoenix>=12
+# Raw OpenAI SDK spans (opt-in with BILLCHECK_OTEL_OPENAI=1; LangChain spans already cover each call)
+openinference-instrumentation-openai==0.1.77

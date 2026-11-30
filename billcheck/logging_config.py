@@ -32,6 +32,14 @@ ALLOWED_FIELDS = (
     "n_flagged",
     "use_llm",
     "exc_type",
+    "review_id",
+    "n_bill_flags",
+    "llm_calls",
+    "tokens_in",
+    "tokens_out",
+    "tokens_total",
+    "trace_id",
+    "env",
 )
 request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("billcheck_request_id", default="")
 _REQUEST_ID_OK = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -88,16 +96,25 @@ def configure() -> logging.Logger:
     return log
 
 
-def log_review(result: dict, use_llm: bool = False, request_id: str = "") -> None:
-    """Write one allow-listed review event. Used by Streamlit (via run_review) and FastAPI."""
-    log = configure()
+def review_event(
+    result: dict,
+    use_llm: bool = False,
+    request_id: str = "",
+    latency_ms: int | None = None,
+    usage: dict | None = None,
+    trace_id: str = "",
+) -> dict:
+    """Allow-listed review summary. No bill text, line descriptions, letters, names or keys."""
     locked = (result or {}).get("locked") or {}
     bill = (result or {}).get("bill") or {}
     lines = locked.get("lines") or bill.get("lines") or []
     n_flagged = sum(1 for r in (locked.get("lines") or []) if r.get("flags"))
+    usage = usage or {}
+    rid = request_id or request_id_var.get()
     extra = {
         "event": "review",
-        "request_id": request_id or request_id_var.get(),
+        "request_id": rid,
+        "review_id": rid,
         "method": "inprocess",
         "route": "run_review",
         "status": (result or {}).get("status"),
@@ -107,6 +124,49 @@ def log_review(result: dict, use_llm: bool = False, request_id: str = "") -> Non
         "extract_method": bill.get("extract_method"),
         "n_lines": len(lines),
         "n_flagged": n_flagged,
+        "n_bill_flags": 1 if locked.get("gfe") else 0,
         "use_llm": bool(use_llm),
+        "llm_calls": int(usage.get("llm_calls") or 0),
+        "tokens_in": int(usage.get("tokens_in") or 0),
+        "tokens_out": int(usage.get("tokens_out") or 0),
+        "tokens_total": int(usage.get("tokens_total") or 0),
     }
+    if latency_ms is not None:
+        extra["latency_ms"] = int(latency_ms)
+    if trace_id:
+        extra["trace_id"] = trace_id
+    from .loki_push import environment
+
+    extra["env"] = environment()
+    return extra
+
+
+def log_review(
+    result: dict,
+    use_llm: bool = False,
+    request_id: str = "",
+    latency_ms: int | None = None,
+    usage: dict | None = None,
+    trace_id: str = "",
+) -> dict:
+    """Write one allow-listed review event to stdout (and the log file) and push it to Loki if configured.
+
+    Used by Streamlit (via run_review) and FastAPI.
+    """
+    log = configure()
+    extra = review_event(result, use_llm=use_llm, request_id=request_id, latency_ms=latency_ms, usage=usage, trace_id=trace_id)
     log.info("review", extra=extra)
+    from . import loki_push
+
+    event = {
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "level": "info",
+        "logger": LOGGER_NAME,
+        "message": "review",
+        **{k: v for k, v in extra.items() if k in ALLOWED_FIELDS},
+    }
+    try:
+        loki_push.push(event)
+    except Exception:
+        pass
+    return extra

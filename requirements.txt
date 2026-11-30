@@ -1,6 +1,7 @@
 # Lean runtime for Streamlit Community Cloud, the FastAPI service, and the LangGraph app.
 # The Streamlit app (app.py) does not import FastAPI; uvicorn/fastapi are for the optional local API.
-# MLOps and tracing extras are in requirements-mlops.txt and are not required to run the app.
+# MLOps extras are in requirements-mlops.txt; a local Phoenix server is in requirements-observability.txt.
+# The telemetry packages below are small, pure-Python, and do nothing unless their keys are set.
 # Pin a 3.12 environment in Streamlit Cloud Advanced settings (see .python-version).
 streamlit==1.67.0
 pandas==2.3.3
@@ -19,3 +20,7 @@ langchain-openai==1.0.3
 fastapi==0.121.2
 uvicorn==0.38.0
 httpx==0.28.1
+# Observability (env-gated; no-op without keys). langsmith comes with langchain-core.
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.2
+openinference-instrumentation-langchain==0.1.90

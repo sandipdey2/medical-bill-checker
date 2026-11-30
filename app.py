@@ -108,6 +108,16 @@ with st.sidebar:
         "under **App settings → Secrets**. The graph still runs without a key."
     )
     st.markdown("Rates and NCCI edits come from a committed public CMS extract (no CPT descriptors). Do not paste real patient bills. The prefilled example is fictional.")
+    try:
+        from billcheck import loki_push, otel_tracing
+        from billcheck import tracing as ls_tracing
+
+        _telemetry = (["Loki"] if loki_push.enabled() else []) + [
+            t["name"].capitalize() for t in otel_tracing.targets()
+        ] + (["LangSmith"] if ls_tracing.wanted() else [])
+        st.caption("Telemetry: " + (", ".join(_telemetry) if _telemetry else "off (no keys)") + ". Only redacted text is traced.")
+    except Exception:
+        pass
 
 tab_text, tab_pdf = st.tabs(["Paste a bill", "Upload a PDF"])
 text = ""

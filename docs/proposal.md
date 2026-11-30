@@ -461,7 +461,7 @@ billcheck/
   agents.py          # LangGraph: safety_guard, planner, specialists, writer, reviewer, finalize
   safety.py, extract.py, rates.py, stats.py, rules.py
   classifier.py, synth.py, rag.py, writer.py, reviewer.py
-  api.py, logging_config.py, tracing.py, arize_tracing.py
+  api.py, logging_config.py, tracing.py, otel_tracing.py, loki_push.py
   cm_analysis.py, drift_stats.py, llm_eval.py
   mlops/             # prepare, train, quality, drift, flow, deploy
 data/samples/        # committed sample tables; data/raw/ is gitignored

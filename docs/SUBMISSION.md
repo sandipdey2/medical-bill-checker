@@ -19,7 +19,7 @@ This document maps a typical Udacity capstone rubric to files in this repository
 | Evaluation | `reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `billcheck/llm_eval.py` | Classifier metrics on held-out CMS states; llm_eval is synthetic e2e only |
 | Application UI / API | `app.py`, `billcheck/api.py` | Streamlit in-process graph; optional FastAPI |
 | Reproducible pipeline | `dvc.yaml`, `params.yaml`, `billcheck/mlops/` | Local DVC stages and an optional Prefect flow |
-| Monitoring | `billcheck/logging_config.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs; Loki/Grafana configs. Compose was not run in the build environment |
+| Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose was not run in the build environment |
 | Privacy and safety | `billcheck/safety.py`, `reviewer.py`, tests | Redaction, injection/scope block, forbidden phrases, no PHI in the repo |
 | Cloud deploy | `app.py`, `requirements.txt`, `.streamlit/`, `.python-version`, `runtime.txt`, README deploy section | Lean deps, secrets fallback, template mode without a key |
 
@@ -40,7 +40,7 @@ This document maps a typical Udacity capstone rubric to files in this repository
 | `billcheck/agents.py` | LangGraph orchestration (`run_review`) |
 | `billcheck/api.py` | FastAPI `/health` and `/analyze` with request-id JSON logs |
 | `billcheck/logging_config.py` | Allow-listed JSON logs for Loki |
-| `billcheck/tracing.py` / `arize_tracing.py` | Env-gated LangSmith / Arize; no-op without keys or packages |
+| `billcheck/tracing.py` / `otel_tracing.py` / `loki_push.py` | Env-gated LangSmith, Arize AX + Phoenix (OpenInference), Grafana Cloud Loki push; no-op without keys |
 | `billcheck/cm_analysis.py` | Confusion matrix, Wilson, bootstrap, ECE, optional plots |
 | `billcheck/drift_stats.py` | KS, PSI, chi-square, BH; watch vs alert rule |
 | `billcheck/llm_eval.py` | End-to-end educational metrics on synthetic bills only |

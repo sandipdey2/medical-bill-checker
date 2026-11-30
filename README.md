@@ -36,7 +36,7 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | KS / PSI / chi-square drift stats and confusion-matrix / Wilson / bootstrap / calibration analysis | Built |
 | LLM evaluation: extraction, flag P/R vs planted labels, grounding, safety red-team | Built (runs without a key) |
 | JSON logging + Loki / Alloy / Grafana compose stack | Built as config; **compose was not run in the dev environment (no Docker)** |
-| Arize and LangSmith tracing | Built, env-gated, packages optional |
+| Telemetry: Grafana Cloud Loki review logs + metrics dashboard, OpenInference traces to Arize AX and Phoenix, LangSmith | Built, env-gated. **Verified 2026-11-30:** Loki push accepted (HTTP 204; Cloud read-back not possible with a write-only token), dashboard queries verified on local Loki/Grafana, traces confirmed in Arize AX and local Phoenix. LangSmith key valid but account trace quota exhausted (429), so no LangSmith traces stored |
 | Hospital MRF warehouse, complete Medicare pricer, OCR, Azure | **Not built** (MRFs were optional; download script can still fetch an example file) |
 
 ## Architecture
@@ -108,7 +108,7 @@ uvicorn billcheck.api:app --host 127.0.0.1 --port 8000
 # curl -sf http://127.0.0.1:8000/health
 ```
 
-Optional MLOps environment (DVC, MLflow, Prefect, Evidently, Arize packages):
+Optional MLOps environment (DVC, MLflow, Prefect, Evidently):
 
 ```bash
 python -m venv .venv-mlops
@@ -132,6 +132,11 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
    - `OPENAI_API_KEY` — Vocareum or OpenAI key
    - `OPENAI_BASE_URL` — Vocareum (or other) OpenAI-compatible base URL, if required
    - `OPENAI_MODEL` must stay `gpt-4o-mini`
+   - Optional telemetry (each block is independent; leave it out to keep it off):
+     - Grafana Cloud Loki via the OTLP gateway: `GRAFANA_OTLP_ENDPOINT` (e.g. `https://otlp-gateway-prod-us-west-0.grafana.net/otlp`), `GRAFANA_INSTANCE_ID` (stack id), `GRAFANA_CLOUD_TOKEN` (access-policy token with `logs:write`). Or native Loki push: `LOKI_URL`, `LOKI_USER`, `LOKI_API_KEY`
+     - Arize AX: `ARIZE_SPACE_ID`, `ARIZE_API_KEY` (optional `ARIZE_PROJECT_NAME`, default `billcheck-agents`)
+     - Phoenix Cloud: `PHOENIX_COLLECTOR_ENDPOINT` (your space URL), `PHOENIX_API_KEY`
+     - LangSmith: `LANGSMITH_API_KEY` (optional `LANGSMITH_PROJECT`)
 6. Deploy. If secrets are omitted, the app still runs in **template mode** (regex extraction and a deterministic letter).
 7. Do not upload real patient bills to the public app.
 
@@ -141,9 +146,11 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
 
 - `params.yaml` + `dvc.yaml` — prepare real CMS features/labels, train, quality gate, Welch stats, confusion-matrix analysis, 2023-vs-2024 drift, optional Evidently, synthetic-bill LLM eval
 - `python -m billcheck.mlops.flow` — Prefect 3 flow (local API). `python -m billcheck.mlops.deploy --dry-run` prints the Monday 06:00 America/Los_Angeles `flow.serve()` deployment
-- JSON logs: set `BILLCHECK_LOG_FILE=logs/billcheck.jsonl`. Allow-listed fields only (no bill text, no secrets)
+- JSON logs: one allow-listed line per review on stdout (review id, status, extract/letter method, flags, latency, token counts, trace id; never bill text). `BILLCHECK_LOG_FILE=logs/billcheck.jsonl` also writes a file
+- Grafana Cloud Loki: set the Loki or OTLP-gateway variables above and every review is pushed over HTTPS (works on Streamlit Cloud; no Alloy). Import `monitoring/grafana/dashboards/billcheck_metrics.json` for reviews over time, latency, LLM vs fallback rate, flags and tokens
+- Traces: `ARIZE_*` sends OpenInference spans to Arize AX; `PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006` sends them to a local Phoenix (`pip install -r requirements-observability.txt && phoenix serve`); `LANGSMITH_API_KEY` sends LangGraph runs to LangSmith. Prompts are redacted before the graph and again at export; `BILLCHECK_TRACE_CONTENT=0` hides them. Details and the 2026-11-30 verification: [ARCHITECTURE 6.1](docs/ARCHITECTURE.md#61-observability-what-is-sent-and-what-was-verified)
+- Check your setup: `python scripts/verify_observability.py --repeat 1` prints per-backend send counts (no keys, no bill text)
 - Compose stack: `docker compose -f docker-compose.monitoring.yml up -d --build --wait` (not exercised here)
-- LangSmith / Arize: off unless keys are set; Arize hides prompt content by default
 
 ## Tests
 

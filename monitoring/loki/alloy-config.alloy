@@ -4,8 +4,8 @@
 
 local.file_match "billcheck" {
   path_targets = [
-    {"__path__" = "/var/log/billcheck-host/*.jsonl", "job" = "billcheck-api", "source" = "host"},
-    {"__path__" = "/var/log/billcheck-container/*.jsonl", "job" = "billcheck-api", "source" = "container"},
+    {"__path__" = "/var/log/billcheck-host/*.jsonl", "job" = "billcheck-api", "service_name" = "billcheck", "source" = "host"},
+    {"__path__" = "/var/log/billcheck-container/*.jsonl", "job" = "billcheck-api", "service_name" = "billcheck", "source" = "container"},
   ]
 }
 

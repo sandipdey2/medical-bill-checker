@@ -35,6 +35,14 @@ def _isolate_optional_services(monkeypatch, request):
         "LANGCHAIN_TRACING_V2",
         "ARIZE_SPACE_ID",
         "ARIZE_API_KEY",
+        "PHOENIX_COLLECTOR_ENDPOINT",
+        "PHOENIX_API_KEY",
+        "LOKI_URL",
+        "LOKI_USER",
+        "LOKI_API_KEY",
+        "GRAFANA_OTLP_ENDPOINT",
+        "GRAFANA_INSTANCE_ID",
+        "GRAFANA_CLOUD_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LANGSMITH_TRACING", "false")

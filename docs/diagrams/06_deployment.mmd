@@ -4,7 +4,7 @@ flowchart TB
   subgraph cloud["Streamlit Community Cloud — built"]
     APP["app.py at repo root runs the LangGraph in-process and does not call FastAPI"]
     REQ["requirements.txt lean Cloud set, Python 3.12 in runtime.txt"]
-    SEC["st.secrets then environment: OPENAI_API_KEY and optional LangSmith or Arize keys"]
+    SEC["st.secrets then environment: OPENAI_API_KEY and optional Loki, Arize, Phoenix, LangSmith keys"]
     MODE["Template mode if no key: regex extraction and a template letter"]
   end
 
@@ -21,9 +21,11 @@ flowchart TB
     GRAF --> LOKI
   end
 
-  subgraph gated["Env-gated tracing — off without keys or packages"]
-    LS["LangSmith: LANGSMITH_API_KEY or LANGCHAIN_API_KEY, project billcheck-agents"]
-    AZ["Arize: ARIZE_SPACE_ID and ARIZE_API_KEY, project billcheck-agents, content hidden unless BILLCHECK_ARIZE_CAPTURE_CONTENT=1"]
+  subgraph gated["Env-gated telemetry — off without keys, verified 2026-11-30"]
+    LOKIC["Grafana Cloud Loki: one JSON line per review over HTTP push (native Loki or OTLP gateway)"]
+    AZ["Arize AX: OpenInference spans over OTLP/HTTP, project billcheck-agents"]
+    PX["Phoenix: same spans to PHOENIX_COLLECTOR_ENDPOINT, local or Phoenix Cloud"]
+    LS["LangSmith: LANGSMITH_API_KEY, redacting client, project billcheck-agents"]
   end
 
   subgraph prefect["Optional local Prefect — no Cloud, no work pool, no Docker"]

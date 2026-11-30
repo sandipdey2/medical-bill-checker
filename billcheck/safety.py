@@ -132,3 +132,36 @@ def inspect(text: str) -> dict:
         "redacted_text": redacted,
         "phi_redacted": redacted != raw,
     }
+
+
+# Keys that never leave the process in telemetry, even redacted.
+TELEMETRY_DROP_KEYS = frozenset({"pdf_path", "api_key", "openai_api_key"})
+# Whole-bill text fields in graph state. Traces get a length marker instead of the text: the
+# redacted bill still appears once, inside the extraction prompt, which is what an LLM trace needs.
+TELEMETRY_SUMMARIZE_KEYS = frozenset({"raw_text", "redacted_text"})
+
+
+def redact_obj(obj, _depth: int = 0):
+    """Recursively apply redact() to every string in a trace payload (dict/list/tuple/str).
+
+    Used for LangSmith inputs/outputs and OpenTelemetry span attributes so that anything
+    a tracing backend receives is the redacted form. Keys in TELEMETRY_DROP_KEYS are dropped.
+    """
+    if _depth > 20:
+        return "[TRUNCATED]"
+    if isinstance(obj, str):
+        return redact(obj)
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            key = str(k).lower()
+            if key in TELEMETRY_DROP_KEYS:
+                continue
+            if key in TELEMETRY_SUMMARIZE_KEYS and isinstance(v, str):
+                out[k] = f"[BILL-TEXT len={len(v)}]"
+                continue
+            out[k] = redact_obj(v, _depth + 1)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(redact_obj(v, _depth + 1) for v in obj)
+    return obj

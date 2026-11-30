@@ -282,36 +282,78 @@ def get_graph():
     return _GRAPH
 
 
+def _usage_totals(cb) -> dict:
+    """Sum token usage captured by langchain's UsageMetadataCallbackHandler (gpt-4o-mini only)."""
+    meta = getattr(cb, "usage_metadata", None) or {}
+    out = {"llm_calls": 0, "tokens_in": 0, "tokens_out": 0, "tokens_total": 0}
+    for m in meta.values():
+        out["tokens_in"] += int(m.get("input_tokens") or 0)
+        out["tokens_out"] += int(m.get("output_tokens") or 0)
+        out["tokens_total"] += int(m.get("total_tokens") or 0)
+    out["llm_calls"] = int(getattr(cb, "llm_calls", 0) or 0)
+    return out
+
+
+def _usage_handler():
+    try:
+        from langchain_core.callbacks import UsageMetadataCallbackHandler
+    except Exception:  # pragma: no cover - older langchain-core
+        return None
+
+    class _Counting(UsageMetadataCallbackHandler):
+        llm_calls = 0
+
+        def on_llm_end(self, response, **kwargs):  # type: ignore[override]
+            self.llm_calls += 1
+            return super().on_llm_end(response, **kwargs)
+
+    return _Counting()
+
+
 def run_review(text: str = "", pdf_path: str | None = None, use_llm: bool | None = None) -> dict:
-    """Run the graph in-process (no FastAPI). Default use_llm follows whether a key is configured."""
+    """Run the graph in-process (no FastAPI). Default use_llm follows whether a key is configured.
+
+    Observability (all env-gated, all no-ops without keys): one JSON log line per review to
+    stdout and, if configured, Grafana Cloud Loki; LangSmith runs via a redacting client;
+    OpenInference spans to Arize AX and/or Phoenix. PHI-like text is redacted before the graph
+    starts, so no tracing backend sees the raw bill.
+    """
+    import time
+
     _init_env()
-    from .config import llm_configured
-    from .logging_config import configure, new_request_id, request_id_var
+    from . import otel_tracing
     from . import tracing as ls_tracing
-    from . import arize_tracing
+    from .config import llm_configured
+    from .logging_config import configure, log_review, new_request_id, request_id_var
+    from .safety import redact
 
     configure()
     ls_tracing.configure()
-    arize_tracing.configure()
+    otel_tracing.configure()
     rid = new_request_id()
     token = request_id_var.set(rid)
     if use_llm is None:
         use_llm = llm_configured()
     initial: BillState = {
-        "raw_text": text or "",
+        # Redact up front so graph state (and therefore every trace) never holds raw PHI.
+        # The safety guard still runs its checks; redaction does not touch injection/advice text.
+        "raw_text": redact(text or ""),
         "pdf_path": pdf_path or "",
         "revisions": 0,
         "use_llm": bool(use_llm),
         "feedback": "",
         "status": "started",
     }
-    from .logging_config import log_review
-
+    cb = _usage_handler()
+    config = {"callbacks": [cb] if cb else [], "run_name": "billcheck-graph", "metadata": {"review_id": rid}, "tags": ["billcheck"]}
+    started = time.perf_counter()
     try:
-        with arize_tracing.review_span() as span:
-            result = get_graph().invoke(initial)
-            span.annotate(result)
-        log_review(result, use_llm=bool(use_llm), request_id=rid)
+        with ls_tracing.run_context(), otel_tracing.review_span(rid) as span:
+            result = get_graph().invoke(initial, config=config)
+            usage = _usage_totals(cb)
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            span.annotate(result, {"latency_ms": latency_ms, **usage})
+        log_review(result, use_llm=bool(use_llm), request_id=rid, latency_ms=latency_ms, usage=usage, trace_id=span.trace_id)
     finally:
         request_id_var.reset(token)
     return result

@@ -64,12 +64,29 @@ def apply_streamlit_secrets() -> None:
         "OPENAI_BASE_URL",
         "OPENAI_API_BASE",
         "OPENAI_MODEL",
+        # LangSmith
         "LANGSMITH_API_KEY",
+        "LANGCHAIN_API_KEY",
         "LANGSMITH_PROJECT",
         "LANGSMITH_ENDPOINT",
+        "LANGSMITH_TRACING",
+        "LANGCHAIN_TRACING_V2",
+        # Arize AX / Phoenix (OpenInference)
         "ARIZE_SPACE_ID",
         "ARIZE_API_KEY",
         "ARIZE_PROJECT_NAME",
+        "PHOENIX_COLLECTOR_ENDPOINT",
+        "PHOENIX_API_KEY",
+        "PHOENIX_PROJECT_NAME",
+        "BILLCHECK_TRACE_CONTENT",
+        # Grafana Cloud Loki (native push or OTLP gateway)
+        "LOKI_URL",
+        "LOKI_USER",
+        "LOKI_API_KEY",
+        "GRAFANA_OTLP_ENDPOINT",
+        "GRAFANA_INSTANCE_ID",
+        "GRAFANA_CLOUD_TOKEN",
+        "BILLCHECK_ENV",
     )
     for name in names:
         try:

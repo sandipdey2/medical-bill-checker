@@ -382,7 +382,7 @@ sequenceDiagram
 ### What happens in a typical Streamlit review
 
 1. The user pastes itemized text or uploads a text-based PDF and clicks **Review bill**. If a PDF is present, `app.py` passes `pdf_path` and an empty `text` string. `safety_guard` will call `extract_text_from_source` when it has a path and no text.
-2. `run_review` loads dotenv and Streamlit secrets, configures JSON logging, and turns on LangSmith / Arize only if their keys are present. `use_llm` defaults to "a key is configured."
+2. `run_review` loads dotenv and Streamlit secrets, configures JSON logging, and turns on Loki push, LangSmith, Arize AX and Phoenix only if their keys are present. It redacts the pasted text with `safety.redact` *before* the graph starts, so graph state (and every trace) only holds redacted text. `use_llm` defaults to "a key is configured."
 3. `safety_guard` runs `inspect`: regex checks for prompt injection and *requests* for medical advice or dosing, plus "invent official CPT descriptor" / "hide the flags" language. Bill field labels such as "Diagnosis: E11.9" or units such as "per dose" are not blocked. Names, addresses, DOB, MRN/account, phone, and email are redacted before any later LLM call. A blocked request skips every later specialist, writes a refusal letter (`letter_source="refuse"`), and goes to `finalize`.
 4. `planner` records the fixed eight-step plan and calls `extract_bill` (gpt-4o-mini JSON or regex).
 5. `rules` runs first, then `pricing`, `classifier`, and `rag` run in parallel. `pricing` looks up the CMS geography rate for the bill's state (then National), and computes z-scores / robust z against other state-level ratios for that code. `rules` applies official practitioner PTP and MUE (code numbers only), duplicates, allowed-ratio / robust-z flags (`ratio_flag=3.0`, `robust_z_flag=3.0`), and a numeric good-faith-estimate check of billed total ≥ estimate + $400 (explicitly not a legal eligibility decision). Cash / max-negotiated flags fire only when those amounts exist (they do not on CMS rows). `classifier` and `rag` then run on `rule_findings`: the classifier attaches `flag_probability` from 2023 features; `rag` retrieves the top 3 TF-IDF passages.
@@ -495,7 +495,7 @@ flowchart TB
   subgraph cloud["Streamlit Community Cloud — built"]
     APP["app.py at repo root runs the LangGraph in-process and does not call FastAPI"]
     REQ["requirements.txt lean Cloud set, Python 3.12 in runtime.txt"]
-    SEC["st.secrets then environment: OPENAI_API_KEY and optional LangSmith or Arize keys"]
+    SEC["st.secrets then environment: OPENAI_API_KEY and optional Loki, Arize, Phoenix, LangSmith keys"]
     MODE["Template mode if no key: regex extraction and a template letter"]
   end
 
@@ -512,9 +512,11 @@ flowchart TB
     GRAF --> LOKI
   end
 
-  subgraph gated["Env-gated tracing — off without keys or packages"]
-    LS["LangSmith: LANGSMITH_API_KEY or LANGCHAIN_API_KEY, project billcheck-agents"]
-    AZ["Arize: ARIZE_SPACE_ID and ARIZE_API_KEY, project billcheck-agents, content hidden unless BILLCHECK_ARIZE_CAPTURE_CONTENT=1"]
+  subgraph gated["Env-gated telemetry — off without keys, verified 2026-11-30"]
+    LOKIC["Grafana Cloud Loki: one JSON line per review over HTTP push (native Loki or OTLP gateway)"]
+    AZ["Arize AX: OpenInference spans over OTLP/HTTP, project billcheck-agents"]
+    PX["Phoenix: same spans to PHOENIX_COLLECTOR_ENDPOINT, local or Phoenix Cloud"]
+    LS["LangSmith: LANGSMITH_API_KEY, redacting client, project billcheck-agents"]
   end
 
   subgraph prefect["Optional local Prefect — no Cloud, no work pool, no Docker"]
@@ -538,17 +540,45 @@ flowchart TB
 - **Streamlit Community Cloud (built).** `app.py` at the repo root, `requirements.txt` (lean; not `requirements-mlops.txt`), `.python-version` and `runtime.txt` pin Python 3.12. Secrets: `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, optional LangSmith and Arize keys. If secrets are omitted, the app runs in template mode. Startup reads only `data/samples/` and the committed joblib.
 - **Local FastAPI (built).** `uvicorn billcheck.api:app --host 127.0.0.1 --port 8000`. Independent of Streamlit.
 - **Compose monitoring stack (config built; not started on the development box, which has no Docker).** `docker-compose.monitoring.yml` defines `api` (image `billcheck:local`), Grafana Alloy v1.22.0, Grafana Loki 3.7.10, and Grafana 12.1.0. Host ports bind to `127.0.0.1` only (`8000`, `3100`, `3000`, `12345`). Grafana is an anonymous Viewer, home dashboard "BillCheck logs (Loki)". Alloy tails host `./logs` and the API volume. The API writes JSONL when `BILLCHECK_LOG_FILE` is set. Logs include only allow-listed fields (no bill text, no secrets).
-- **LangSmith (env-gated).** Off unless `LANGSMITH_API_KEY` or `LANGCHAIN_API_KEY` is set (and tracing is not explicitly turned off). Default project: `billcheck-agents`. Missing packages are a no-op.
-- **Arize (env-gated).** Off unless both `ARIZE_SPACE_ID` and `ARIZE_API_KEY` are set (`BILLCHECK_ARIZE` can force off). Default project: `billcheck-agents`. Content is hidden unless `BILLCHECK_ARIZE_CAPTURE_CONTENT=1`. Missing packages are a no-op.
+- **Observability (env-gated; see [6.1](#61-observability-what-is-sent-and-what-was-verified)).** Grafana Cloud Loki review logs, OpenInference traces to Arize AX and Phoenix, and LangSmith runs. Each is off unless its keys are set; with no keys the app behaves exactly as before.
 - **Prefect local deploy (optional, built when the package is installed).** Described in [section 5](#5-training-and-evaluation-pipeline).
 - **Azure app hosting and a live official-CMS backend** are **planned / not built**.
 
 ### Design decisions and alternatives
 
-- **Lean Cloud requirements.** MLOps libraries (DVC, MLflow, Prefect, Evidently, Arize SDKs) stay in `requirements-mlops.txt` so Community Cloud installs stay small. Tracing packages are imported only when keys are present.
+- **Lean Cloud requirements.** MLOps libraries (DVC, MLflow, Prefect, Evidently) stay in `requirements-mlops.txt`, and the local Phoenix server is in `requirements-observability.txt`, so Community Cloud installs stay small. The three telemetry packages in `requirements.txt` (`opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http`, `openinference-instrumentation-langchain`) are pure Python, pull no gRPC, and are imported only when a tracing key is present. Arize is reached over plain OTLP/HTTP instead of the `arize-otel` SDK for the same reason.
 - **Localhost-only compose ports.** The alternative (publishing Grafana or Loki on `0.0.0.0`) would have exposed a Viewer dashboard and log store on the LAN. The stack is a laptop demo.
 - **Allow-listed JSON logs.** The alternative (logging the bill or the letter) would risk PHI and secrets in Loki.
-- **Tracing off by default, Arize content hidden by default.** The alternative (always-on verbose traces) would ship prompts and bill text to a third party whenever a key happened to be in the environment.
+- **Tracing off by default; content redacted, not raw.** The alternative (always-on verbose traces) would ship prompts and bill text to a third party whenever a key happened to be in the environment. With a key, prompts are captured so traces are useful, but only in redacted form (see 6.1); `BILLCHECK_TRACE_CONTENT=0` hides them entirely.
+- **Push logs from the app, not via Alloy, on Cloud.** Streamlit Community Cloud has no sidecar, so `billcheck/loki_push.py` posts each review event directly over HTTPS on a background thread (5 s timeout). Alloy remains the local compose path.
+
+### 6.1 Observability: what is sent and what was verified
+
+Everything below is env-gated. With no keys the code paths are no-ops (covered by `tests/test_observability.py`).
+
+| Backend | Turned on by | What is sent | Code |
+|---|---|---|---|
+| stdout / log file | always (`BILLCHECK_LOG_JSON=0` to silence) | One allow-listed JSON line per review | `logging_config.py` |
+| Grafana Cloud Loki | `LOKI_URL` + `LOKI_USER` + `LOKI_API_KEY` (native push) **or** `GRAFANA_OTLP_ENDPOINT` + `GRAFANA_INSTANCE_ID` + `GRAFANA_CLOUD_TOKEN` (OTLP logs gateway) | The same JSON line, label `service_name="billcheck"` | `loki_push.py` |
+| Arize AX | `ARIZE_SPACE_ID` + `ARIZE_API_KEY` | OpenInference spans (LangGraph nodes, every ChatOpenAI call with token counts, a `billcheck-review` root span) over OTLP/HTTP | `otel_tracing.py` |
+| Arize Phoenix | `PHOENIX_COLLECTOR_ENDPOINT` (+ `PHOENIX_API_KEY` for Phoenix Cloud) | The same spans | `otel_tracing.py` |
+| LangSmith | `LANGSMITH_API_KEY` (or `LANGCHAIN_API_KEY`); `LANGCHAIN_TRACING_V2=false` turns it off | LangGraph runs through a `langsmith.Client` whose `hide_inputs`/`hide_outputs` apply `redact_obj` | `tracing.py` |
+
+**Review log fields.** `review_id`, `status`, `blocked`, `revisions`, `extract_method` (`llm` / `regex` / `regex_fallback`), `letter_source` (`llm` / `template` / `template_fallback`), `n_lines`, `n_flagged`, `n_bill_flags` (good-faith-estimate), `use_llm`, `llm_calls`, `tokens_in`, `tokens_out`, `tokens_total` (from LangChain usage metadata), `latency_ms`, `trace_id` (links a log line to its Arize/Phoenix trace), `env`. Never bill text, line descriptions, letters, names or keys.
+
+**PHI in traces.** (1) `run_review` redacts the input before the graph starts, so no node, LLM prompt or trace ever holds the raw paste. (2) At export, every span attribute and every LangSmith payload passes through `safety.redact_obj` again; whole-bill fields (`raw_text`, `redacted_text`) become a length marker such as `[BILL-TEXT len=1846]`, and `pdf_path` is dropped. The redacted bill therefore appears once per trace, inside the extraction prompt, which is exactly what gpt-4o-mini received. Limitation: redaction is regex-based and catches labeled fields (`Patient:`, `Account:`, `MRN`, DOB, phone, email, street addresses); a name written in free prose is not caught. In the verification run the KFF test bill's tester note ("patient \"Test Patient\"; account KFF-DEMO-0925", both fictional) reached the extraction prompt span for that reason.
+
+**Dashboard.** `monitoring/grafana/dashboards/billcheck_metrics.json` (uid `billcheck-metrics`) has stat panels (reviews, LLM extraction and letter rate, p95 latency, flagged lines, tokens) and time series (reviews by status, latency p50/p95, extraction and letter LLM vs fallback, flags, tokens) plus a log panel, all LogQL over `{service_name="billcheck"} | json | event="review"`. It uses a `${datasource}` variable, so it imports into Grafana Cloud (Dashboards → New → Import) and is provisioned automatically by the compose stack.
+
+**Verified on 2026-11-30** (Python 3.12, gpt-4o-mini via Vocareum, the sample bill and the KFF broken-arm test bill, 10 reviews):
+
+- **Grafana Cloud Loki:** 4 review events pushed through the OTLP logs gateway (`otlp-gateway-prod-us-west-0`), all HTTP 204; a bogus token returns 401, so 204 means accepted. *Not read back:* the available access-policy token has `logs:write` but not `logs:read`, and no Grafana API token was available to import the dashboard, so the Cloud query and dashboard import were not done.
+- **Loki query path and dashboard:** 6 events pushed with native `/loki/api/v1/push` to a local Loki 3.x and queried back with the dashboard's LogQL (6 reviews; 4 `llm`/`llm`, 2 `regex`/`template`; p95 22.0 s; 19,591 tokens). The dashboard rendered every panel in a local Grafana 12.1.
+- **Arize AX:** project `billcheck-agents` holds the 10 review traces (trace ids match the log lines' `trace_id`), queried back through the Arize GraphQL API.
+- **Phoenix:** a local Phoenix 21 server received all 10 traces (154 spans) in project `billcheck-agents`; no Phoenix Cloud key was available, so Phoenix Cloud was not tested.
+- **LangSmith:** the key authenticates, but the account's monthly unique-trace limit is exhausted (HTTP 429 "Monthly unique traces usage limit exceeded"), so **no BillCheck traces are stored in LangSmith**. Wiring is in place; it will record once the quota resets or the plan is raised.
+
+Reproduce with `python scripts/verify_observability.py path/to/bill.txt --repeat 2` after setting the variables above; it prints per-backend send counts and trace ids, never keys or bill text.
 
 ### Assumptions
 
@@ -581,7 +611,7 @@ flowchart TB
   L4["4. Rule reviewer — cannot be overridden by the writer\nDisclaimer present, citations present,\nrequired dollar amounts present\nincluding comma-formatted figures,\nno forbidden phrases such as\nyou were overcharged,\ngrounding_score >= GROUNDING_FLOOR 0.4."]
   L5["5. Optional llm_judge when a key is set\nFaithfulness below 0.8 adds a failure.\nThe judge never replaces the rule verdict."]
   L6["6. Evaluator-optimizer cap\nMAX_REVISIONS = 2. On cap: template_letter,\nletter_source = template_capped,\nstatus = human_review."]
-  L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nArize hides prompt content by default."]
+  L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nTraces carry redacted prompts only; BILLCHECK_TRACE_CONTENT=0 hides them."]
   OUT["Returned letter and line table\nFlags mean review this line, not a legal finding"]
 
   IN --> L1
@@ -598,7 +628,7 @@ flowchart TB
 4. **Rule reviewer** (`billcheck/reviewer.py`). Checks for a compact disclaimer, required citations (rule id or source URL), required billed amounts and billed total (including comma-formatted values such as `$1,200.00`), forbidden phrases (including "you were overcharged", "this is fraud", "you should sue", and others listed in `FORBIDDEN_PHRASES`), and `grounding_score >= GROUNDING_FLOOR` (0.4). The writer cannot disable these checks.
 5. **Optional `llm_judge`.** Attached when a key is set and `use_judge` is true. A faithfulness score below 0.8 adds `llm_judge_faithfulness` and fails the review. A judge error is recorded; it does not replace the rule verdict. The judge is not a substitute for the rule checks.
 6. **Revision cap.** `MAX_REVISIONS = 2`, then `template_capped` and `human_review`.
-7. **Operational controls.** `model_name()` forces gpt-4o-mini. JSON logs are allow-listed. Arize hides prompt and completion content by default.
+7. **Operational controls.** `model_name()` forces gpt-4o-mini. JSON logs are allow-listed. Traces carry only redacted prompts (input redacted before the graph and again at export); `BILLCHECK_TRACE_CONTENT=0` hides prompt and completion content entirely.
 
 ### Design decisions and alternatives
 
