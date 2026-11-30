@@ -1,0 +1,95 @@
+# Local DVC pipeline. Run from the repo root (MLOps or dev env):
+#   dvc repro
+# Full official CMS files are NOT dependencies; stages use committed samples plus synthetic bills.
+# Optional large downloads live in data/raw/ (gitignored); see scripts/download_data.py.
+stages:
+  prepare:
+    cmd: python -m billcheck.mlops.prepare
+    deps:
+      - billcheck/mlops/prepare.py
+      - billcheck/synth.py
+      - billcheck/rules.py
+      - data/samples/rates.csv
+    params:
+      - prepare
+      - flags
+    outs:
+      - data/processed/train.parquet
+      - data/processed/test.parquet
+    metrics:
+      - data/processed/prepare_summary.json:
+          cache: false
+
+  train:
+    cmd: python -m billcheck.mlops.train
+    deps:
+      - data/processed/train.parquet
+      - data/processed/test.parquet
+      - billcheck/mlops/train.py
+      - billcheck/classifier.py
+    params:
+      - train
+    outs:
+      - models/flag_classifier.joblib
+    metrics:
+      - reports/train_metrics.json:
+          cache: false
+
+  quality:
+    cmd: python -m billcheck.mlops.quality
+    deps:
+      - data/processed/test.parquet
+      - models/flag_classifier.joblib
+      - billcheck/mlops/quality.py
+    params:
+      - evaluate
+      - train.threshold
+    metrics:
+      - reports/quality.json:
+          cache: false
+
+  cm_analysis:
+    cmd: python -m billcheck.cm_analysis
+    deps:
+      - data/processed/test.parquet
+      - models/flag_classifier.joblib
+      - billcheck/cm_analysis.py
+    params:
+      - cm_analysis
+      - train.threshold
+    metrics:
+      - reports/confusion_matrix_analysis.json:
+          cache: false
+
+  drift_stats:
+    cmd: python -m billcheck.drift_stats
+    deps:
+      - data/processed/train.parquet
+      - data/processed/test.parquet
+      - billcheck/drift_stats.py
+    params:
+      - drift_stats
+    metrics:
+      - reports/drift_stats.json:
+          cache: false
+
+  drift:
+    cmd: python -m billcheck.mlops.drift
+    deps:
+      - data/processed/train.parquet
+      - data/processed/test.parquet
+      - billcheck/mlops/drift.py
+    metrics:
+      - reports/drift_summary.json:
+          cache: false
+
+  llm_eval:
+    cmd: python -m billcheck.llm_eval
+    deps:
+      - billcheck/llm_eval.py
+      - billcheck/agents.py
+      - billcheck/synth.py
+      - models/flag_classifier.joblib
+    metrics:
+      - reports/llm_eval.json:
+          cache: false

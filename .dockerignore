@@ -1,0 +1,11 @@
+.venv
+.venv-mlops
+.git
+.dvc/cache
+mlruns
+logs
+data/raw
+__pycache__
+.pytest_cache
+.env
+.streamlit/secrets.toml

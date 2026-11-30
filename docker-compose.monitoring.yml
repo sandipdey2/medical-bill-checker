@@ -1,0 +1,93 @@
+# Local monitoring stack (optional). THIS FILE WAS NOT RUN on the development box
+# (no Docker available there). Try it on a machine with Docker, for example a Mac:
+#   mkdir -p logs
+#   docker compose -f docker-compose.monitoring.yml up -d --build --wait
+#   API http://127.0.0.1:8000/health
+#   Loki http://127.0.0.1:3100
+#   Grafana http://127.0.0.1:3000 (anonymous Viewer, dashboard "BillCheck logs (Loki)")
+# Host ports bind to 127.0.0.1 only. The API starts in template mode unless you
+# pass OPENAI_API_KEY as a compose environment variable (do not commit secrets).
+name: billcheck-monitoring
+
+networks:
+  billcheck-monitoring:
+    driver: bridge
+
+services:
+  api:
+    build: .
+    image: billcheck:local
+    command: ["uvicorn", "billcheck.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      BILLCHECK_LOG_FILE: /app/logs/billcheck.jsonl
+      BILLCHECK_LOG_JSON: "1"
+    volumes:
+      - billcheck-logs:/app/logs
+    networks: [billcheck-monitoring]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+
+  loki:
+    image: grafana/loki:3.7.10
+    command: ["-config.file=/etc/loki/loki-config.yaml"]
+    volumes:
+      - ./monitoring/loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - billcheck-loki-data:/loki
+    networks: [billcheck-monitoring]
+    ports:
+      - "127.0.0.1:3100:3100"
+    healthcheck:
+      test: ["CMD", "/usr/bin/loki", "-health"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data",
+              "/etc/alloy/config.alloy"]
+    volumes:
+      - ./monitoring/loki/alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - ./logs:/var/log/billcheck-host:ro
+      - billcheck-logs:/var/log/billcheck-container:ro
+      - billcheck-alloy-data:/var/lib/alloy/data
+    networks: [billcheck-monitoring]
+    ports:
+      - "127.0.0.1:12345:12345"
+    depends_on:
+      loki:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/billcheck_logs.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [billcheck-monitoring]
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    depends_on:
+      loki:
+        condition: service_healthy
+
+volumes:
+  billcheck-logs:
+  billcheck-loki-data:
+  billcheck-alloy-data:

@@ -1,0 +1,92 @@
+{
+  "numeric": [
+    {
+      "column": "billed_to_allowed",
+      "ks_stat": 0.09027777777777778,
+      "ks_p": 0.9200756733869544,
+      "psi": 0.0638537002612523,
+      "psi_band": "stable",
+      "ks_p_bh": 1.0,
+      "ks_significant": false,
+      "decision": "stable"
+    },
+    {
+      "column": "billed_to_cash",
+      "ks_stat": 0.08333333333333333,
+      "ks_p": 0.9566114759730864,
+      "psi": 0.04134119153614821,
+      "psi_band": "stable",
+      "ks_p_bh": 1.0,
+      "ks_significant": false,
+      "decision": "stable"
+    },
+    {
+      "column": "robust_z",
+      "ks_stat": 0.1111111111111111,
+      "ks_p": 0.7470882281341201,
+      "psi": 0.11577251398800362,
+      "psi_band": "watch",
+      "ks_p_bh": 1.0,
+      "ks_significant": false,
+      "decision": "watch"
+    },
+    {
+      "column": "units",
+      "ks_stat": 0.027777777777777776,
+      "ks_p": 1.0,
+      "psi": 0.0,
+      "psi_band": "stable",
+      "ks_p_bh": 1.0,
+      "ks_significant": false,
+      "decision": "stable"
+    },
+    {
+      "column": "mue_ratio",
+      "ks_stat": 0.04861111111111111,
+      "ks_p": 0.9999901439792387,
+      "psi": 0.0187325270392575,
+      "psi_band": "stable",
+      "ks_p_bh": 1.0,
+      "ks_significant": false,
+      "decision": "stable"
+    },
+    {
+      "column": "ptp_hit",
+      "ks_stat": 0.05555555555555555,
+      "ks_p": 0.9997990522982433,
+      "psi": 0.0,
+      "psi_band": "stable",
+      "ks_p_bh": 1.0,
+      "ks_significant": false,
+      "decision": "stable"
+    },
+    {
+      "column": "duplicate_hit",
+      "ks_stat": 0.0,
+      "ks_p": 1.0,
+      "psi": 0.0,
+      "psi_band": "stable",
+      "ks_p_bh": 1.0,
+      "ks_significant": false,
+      "decision": "stable"
+    }
+  ],
+  "code_chi2": {
+    "chi2": 3.8601305127620917,
+    "p_value": 0.8695172467349247,
+    "dof": 8,
+    "levels": [
+      "36415",
+      "43239",
+      "71045",
+      "80053",
+      "93000",
+      "99213",
+      "99214",
+      "G0008",
+      "J1100"
+    ]
+  },
+  "n_reference": 144,
+  "n_current": 48
+}

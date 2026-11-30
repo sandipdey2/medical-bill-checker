@@ -1,0 +1,40 @@
+{
+  "n": 48,
+  "threshold": 0.40554308719643195,
+  "tp": 26,
+  "fp": 0,
+  "tn": 17,
+  "fn": 5,
+  "precision": 1.0,
+  "recall": 0.8387096774193549,
+  "specificity": 1.0,
+  "precision_wilson": [
+    0.8712669561953784,
+    1.0
+  ],
+  "recall_wilson": [
+    0.6736529727502113,
+    0.9290748009456006
+  ],
+  "roc_auc": 0.9430740037950663,
+  "average_precision": 0.97702834799609,
+  "ece": 0.12955330656227515,
+  "bootstrap": {
+    "precision": {
+      "mean": 1.0,
+      "low": 1.0,
+      "high": 1.0
+    },
+    "recall": {
+      "mean": 0.8401767584207761,
+      "low": 0.7,
+      "high": 0.9655172413793104
+    }
+  },
+  "plots": [
+    "/workspace/medical-bill-checker/reports/confusion_matrix.png",
+    "/workspace/medical-bill-checker/reports/roc_curve.png",
+    "/workspace/medical-bill-checker/reports/pr_curve.png",
+    "/workspace/medical-bill-checker/reports/calibration_curve.png"
+  ]
+}

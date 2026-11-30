@@ -1,0 +1,48 @@
+{
+  "roc_auc": 0.9430740037950663,
+  "average_precision": 0.97702834799609,
+  "precision": 1.0,
+  "recall": 0.8387096774193549,
+  "f1": 0.9122807017543859,
+  "accuracy": 0.8958333333333334,
+  "threshold": 0.40554308719643195,
+  "n": 48,
+  "C": 0.25,
+  "model_path": "/workspace/medical-bill-checker/models/flag_classifier.joblib",
+  "mlflow": false,
+  "compared": [
+    {
+      "roc_auc": 0.9430740037950663,
+      "average_precision": 0.97702834799609,
+      "precision": 1.0,
+      "recall": 0.8387096774193549,
+      "f1": 0.9122807017543859,
+      "accuracy": 0.8958333333333334,
+      "threshold": 0.40554308719643195,
+      "n": 48,
+      "C": 0.25
+    },
+    {
+      "roc_auc": 0.9430740037950663,
+      "average_precision": 0.97702834799609,
+      "precision": 1.0,
+      "recall": 0.8387096774193549,
+      "f1": 0.9122807017543859,
+      "accuracy": 0.8958333333333334,
+      "threshold": 0.3973284556814656,
+      "n": 48,
+      "C": 1.0
+    },
+    {
+      "roc_auc": 0.9430740037950663,
+      "average_precision": 0.97702834799609,
+      "precision": 1.0,
+      "recall": 0.8387096774193549,
+      "f1": 0.9122807017543859,
+      "accuracy": 0.8958333333333334,
+      "threshold": 0.39108527956788725,
+      "n": 48,
+      "C": 4.0
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+# Optional local MLOps / observability toolchain. NOT installed on Streamlit Community Cloud.
+#   python -m venv .venv-mlops && .venv-mlops/bin/pip install -r requirements-mlops.txt
+# These pins overlap the runtime data-science stack so stages can import billcheck.*.
+pandas==2.3.3
+numpy==2.3.5
+scikit-learn==1.7.2
+scipy==1.16.3
+pyyaml==6.0.3
+joblib==1.5.2
+matplotlib==3.10.7
+pytest==8.4.2
+ruff==0.14.5
+mlflow==3.6.0
+dvc==3.63.0
+prefect==3.4.23
+evidently==0.7.14
+statsmodels==0.14.5
+# Observability (env-gated in code; no-op when packages or keys are missing)
+langsmith==0.4.44
+arize-otel==0.8.3
+openinference-instrumentation-langchain==0.1.51

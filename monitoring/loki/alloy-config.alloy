@@ -1,0 +1,45 @@
+// Tail BillCheck JSON logs and push them to Loki.
+//   /var/log/billcheck-host       <- ./logs on the host
+//   /var/log/billcheck-container  <- the compose api volume
+
+local.file_match "billcheck" {
+  path_targets = [
+    {"__path__" = "/var/log/billcheck-host/*.jsonl", "job" = "billcheck-api", "source" = "host"},
+    {"__path__" = "/var/log/billcheck-container/*.jsonl", "job" = "billcheck-api", "source" = "container"},
+  ]
+}
+
+loki.source.file "billcheck" {
+  targets    = local.file_match.billcheck.targets
+  forward_to = [loki.process.billcheck.receiver]
+}
+
+loki.process "billcheck" {
+  stage.json {
+    expressions = {
+      ts    = "timestamp",
+      level = "level",
+      route = "route",
+    }
+  }
+
+  stage.timestamp {
+    source = "ts"
+    format = "RFC3339Nano"
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+      route = "",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

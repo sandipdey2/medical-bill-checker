@@ -1,0 +1,9 @@
+{
+  "n_synthetic_bills": 80,
+  "n_train_rows": 144,
+  "n_test_rows": 48,
+  "train_positive_rate": 0.6527777777777778,
+  "test_positive_rate": 0.6458333333333334,
+  "train_path": "/workspace/medical-bill-checker/data/processed/train.parquet",
+  "test_path": "/workspace/medical-bill-checker/data/processed/test.parquet"
+}
