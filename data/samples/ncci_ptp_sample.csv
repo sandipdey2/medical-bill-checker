@@ -1,0 +1,8 @@
+# ILLUSTRATIVE SAMPLE ONLY. Not the official CMS NCCI PTP edit file.
+# Column-two is treated as bundled with column-one on the same date unless a modifier is allowed.
+# Used only to test the rule engine. Download official edits with scripts/download_data.py.
+column_one,column_two,modifier_indicator,note
+80053,36415,1,illustrative: panel vs venipuncture sample pair
+71045,76000,0,illustrative: imaging sample pair
+99213,99211,1,illustrative: visit bundling sample pair
+43239,43235,0,illustrative: endoscopy sample pair

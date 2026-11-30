@@ -1,0 +1,49 @@
+# Parameters for the app, DVC pipeline, and the local Prefect deployment.
+# Changing a value here makes `dvc repro` re-run only the stages that read it.
+
+seed: 42
+
+prepare:
+  n_synthetic: 80
+  test_size: 0.25
+
+flags:
+  ratio_flag: 3.0          # billed / sample Medicare allowed
+  robust_z_flag: 3.0       # robust z vs sample submitted distribution
+
+train:
+  C: 1.0
+  C_grid: [0.25, 1.0, 4.0]  # MLflow comparison
+  max_iter: 1000
+  class_weight: balanced
+  threshold: 0.5
+  experiment: billcheck-flag-classifier
+
+evaluate:
+  min_recall: 0.80
+  min_precision: 0.70
+  min_roc_auc: 0.80
+
+cm_analysis:
+  bootstrap_resamples: 1000
+  seed: 42
+  n_calibration_bins: 8
+
+drift_stats:
+  n_bins: 8
+  epsilon: 1.0e-4
+  psi_stable_max: 0.10
+  psi_major_min: 0.25
+  alpha: 0.05
+
+reviewer:
+  max_revisions: 2
+  grounding_floor: 0.4
+
+deploy:
+  name: weekly-local
+  cron: "0 6 * * 1"
+  timezone: America/Los_Angeles
+  paused: false
+  tags: [billcheck, mlops, local]
+  description: "BillCheck MLOps pipeline (synthetic data, MLflow, confusion-matrix stats, Evidently), served locally."

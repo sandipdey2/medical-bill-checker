@@ -1,0 +1,7 @@
+target-version = "py312"
+line-length = 120
+extend-exclude = [".venv*", "mlruns", "dvc-storage"]
+
+[lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]

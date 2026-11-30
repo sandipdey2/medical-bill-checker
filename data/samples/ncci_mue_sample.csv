@@ -1,0 +1,13 @@
+# ILLUSTRATIVE SAMPLE ONLY. Not the official CMS NCCI MUE table.
+# mue is a sample units-of-service cap used by the rule engine in tests and demos.
+code,mue,setting,note
+99213,2,practitioner,illustrative sample cap
+99214,2,practitioner,illustrative sample cap
+71045,2,outpatient,illustrative sample cap
+80053,2,practitioner,illustrative sample cap
+J1100,20,outpatient,illustrative sample cap
+J0696,8,outpatient,illustrative sample cap
+36415,2,practitioner,illustrative sample cap
+43239,1,outpatient,illustrative sample cap
+93000,1,practitioner,illustrative sample cap
+A0428,1,outpatient,illustrative sample cap

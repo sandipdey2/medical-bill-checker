@@ -1,0 +1,413 @@
+Hospital: Riverside Demo Hospital
+Account: DEMO-0000-clean
+Service date: 2026-07-21
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 243.52 service 99214 as billed
+J1100 1 10.80 dexamethasone injection as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0001-high_price
+Service date: 2026-06-23
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 91.55 service 93000 as billed
+99214 1 523.85 service 99214 as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0002-ptp
+Service date: 2026-08-18
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 133.94 service 93000 as billed
+80053 1 103.50 service 80053 as billed
+36415 1 28.75 service 36415 as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0003-mue
+Service date: 2026-09-21
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 25.25 flu vaccine administration as billed
+J1100 40 441.60 dexamethasone injection as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0004-duplicate
+Service date: 2026-09-21
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 33.75 flu vaccine administration as billed
+99213 1 201.25 service 99213 as billed
+99213 1 201.25 service 99213 as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0005-clean
+Service date: 2026-01-20
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 176.06 service 99213 as billed
+80053 1 93.15 service 80053 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0006-high_price
+Service date: 2026-08-15
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 153.11 service 99213 as billed
+71045 1 388.71 service 71045 as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0007-ptp
+Service date: 2026-05-20
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 23.72 flu vaccine administration as billed
+80053 1 82.80 service 80053 as billed
+36415 1 23.00 service 36415 as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0008-mue
+Service date: 2026-07-12
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 161.16 service 99213 as billed
+J1100 40 552.00 dexamethasone injection as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0009-duplicate
+Service date: 2026-01-12
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 174.29 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0010-clean
+Service date: 2026-06-24
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 220.94 service 99214 as billed
+J1100 1 10.80 dexamethasone injection as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0011-high_price
+Service date: 2026-08-16
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 110.62 service 93000 as billed
+43239 1 2608.65 service 43239 as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0012-ptp
+Service date: 2026-03-19
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 219.86 service 99214 as billed
+80053 1 82.80 service 80053 as billed
+36415 1 23.00 service 36415 as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0013-mue
+Service date: 2026-04-12
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 131.85 service 99213 as billed
+J1100 40 441.60 dexamethasone injection as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0014-duplicate
+Service date: 2026-09-18
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 34.23 flu vaccine administration as billed
+99213 1 201.25 service 99213 as billed
+99213 1 201.25 service 99213 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0015-clean
+Service date: 2026-01-22
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 210.02 service 99214 as billed
+80053 1 81.00 service 80053 as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0016-high_price
+Service date: 2026-09-22
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 34.09 flu vaccine administration as billed
+99214 1 623.71 service 99214 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0017-ptp
+Service date: 2026-04-23
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 207.17 service 99214 as billed
+80053 1 90.00 service 80053 as billed
+36415 1 25.00 service 36415 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0018-mue
+Service date: 2026-02-19
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 27.01 flu vaccine administration as billed
+J1100 40 480.00 dexamethasone injection as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0019-duplicate
+Service date: 2026-07-20
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 114.87 service 93000 as billed
+99213 1 175.00 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0020-clean
+Service date: 2026-03-27
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 30.17 flu vaccine administration as billed
+J1100 1 10.80 dexamethasone injection as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0021-high_price
+Service date: 2026-07-10
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 25.98 flu vaccine administration as billed
+43239 1 2549.10 service 43239 as billed
+
+-----
+
+Hospital: Lakeside Example Medical Center
+Account: DEMO-0022-ptp
+Service date: 2026-01-23
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 238.14 service 99214 as billed
+80053 1 103.50 service 80053 as billed
+36415 1 28.75 service 36415 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0023-mue
+Service date: 2026-04-13
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 25.84 flu vaccine administration as billed
+J1100 40 480.00 dexamethasone injection as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0024-duplicate
+Service date: 2026-05-27
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 178.69 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0025-clean
+Service date: 2026-05-24
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 30.06 flu vaccine administration as billed
+80053 1 81.00 service 80053 as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0026-high_price
+Service date: 2026-01-23
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 112.47 service 93000 as billed
+71045 1 408.21 service 71045 as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0027-ptp
+Service date: 2026-09-17
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 24.97 flu vaccine administration as billed
+80053 1 82.80 service 80053 as billed
+36415 1 23.00 service 36415 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0028-mue
+Service date: 2026-02-21
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 109.28 service 93000 as billed
+J1100 40 480.00 dexamethasone injection as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0029-duplicate
+Service date: 2026-09-12
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 152.02 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0030-clean
+Service date: 2026-02-27
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 222.64 service 99214 as billed
+J1100 1 10.80 dexamethasone injection as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0031-high_price
+Service date: 2026-08-27
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 172.72 service 99213 as billed
+99214 1 954.61 service 99214 as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0032-ptp
+Service date: 2026-03-26
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+G0008 1 22.10 flu vaccine administration as billed
+80053 1 82.80 service 80053 as billed
+36415 1 23.00 service 36415 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0033-mue
+Service date: 2026-02-18
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 202.80 service 99214 as billed
+J1100 40 480.00 dexamethasone injection as billed
+
+-----
+
+Hospital: Cedar Brook Teaching Hospital
+Account: DEMO-0034-duplicate
+Service date: 2026-09-27
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 204.74 service 99214 as billed
+99213 1 161.00 service 99213 as billed
+99213 1 161.00 service 99213 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0035-clean
+Service date: 2026-04-13
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 183.64 service 99213 as billed
+80053 1 81.00 service 80053 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0036-high_price
+Service date: 2026-03-27
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 116.89 service 93000 as billed
+43239 1 1919.85 service 43239 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0037-ptp
+Service date: 2026-04-20
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+93000 1 124.36 service 93000 as billed
+80053 1 90.00 service 80053 as billed
+36415 1 25.00 service 36415 as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0038-mue
+Service date: 2026-01-11
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99214 1 216.17 service 99214 as billed
+J1100 40 480.00 dexamethasone injection as billed
+
+-----
+
+Hospital: Riverside Demo Hospital
+Account: DEMO-0039-duplicate
+Service date: 2026-05-25
+Payer: Sample Health Plan
+Code Units Charge Description as billed
+99213 1 168.61 service 99213 as billed
+99213 1 175.00 service 99213 as billed
+99213 1 175.00 service 99213 as billed

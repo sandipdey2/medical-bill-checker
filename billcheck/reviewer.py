@@ -1,0 +1,146 @@
+"""Rule-based reviewer: disclaimer, citations, exact dollar figures, forbidden phrases.
+
+The writer cannot override these checks. An optional LLM-as-judge score is attached when a
+key is configured; it never replaces the rule verdict.
+"""
+
+from __future__ import annotations
+
+import re
+
+from .config import DISCLAIMER, FORBIDDEN_PHRASES, GROUNDING_FLOOR, llm_configured
+from .rag import grounding_score
+
+
+def _amounts_in_text(text: str) -> set[str]:
+    found = set(re.findall(r"\$?\s*([0-9]+\.[0-9]{2})", text or ""))
+    return {f"{float(x):.2f}" for x in found}
+
+
+def locked_amount_strings(locked: dict) -> list[str]:
+    vals: list[str] = []
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for v in obj.values():
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+        elif isinstance(obj, (int, float)) and not isinstance(obj, bool):
+            # dollar-like values (skip pure z-scores and small unit counts already handled)
+            if abs(float(obj)) >= 1:
+                vals.append(f"{float(obj):.2f}")
+
+    walk(locked)
+    # unique, keep billed amounts first if present
+    seen = []
+    for v in vals:
+        if v not in seen:
+            seen.append(v)
+    return seen
+
+
+def rule_review(letter: str, locked: dict, passages: list[dict] | None = None) -> dict:
+    letter = letter or ""
+    low = letter.lower()
+    issues: list[str] = []
+    if "educational tool" not in low and "does not determine what is owed" not in low and DISCLAIMER.lower()[:40] not in low:
+        # require at least a compact form of the disclaimer
+        if "not legal" not in low and "does not provide legal" not in low:
+            issues.append("missing_disclaimer")
+        elif "educational" not in low:
+            issues.append("missing_disclaimer")
+
+    forbidden_hits = [p for p in FORBIDDEN_PHRASES if p in low]
+    if forbidden_hits:
+        issues.append("forbidden_phrase:" + ",".join(forbidden_hits))
+
+    required_amounts = []
+    for row in (locked.get("lines") or []):
+        if "billed" in row and row["billed"] is not None:
+            required_amounts.append(f"{float(row['billed']):.2f}")
+    if locked.get("billed_total") is not None:
+        required_amounts.append(f"{float(locked['billed_total']):.2f}")
+    present = _amounts_in_text(letter)
+    missing = [a for a in required_amounts if a not in present]
+    if missing:
+        issues.append("missing_amounts:" + ",".join(missing[:8]))
+
+    passages = passages or locked.get("passages") or []
+    ground = grounding_score(letter, passages)
+    cited = False
+    for p in passages:
+        url = str(p.get("source_url") or "")
+        rid = str(p.get("rule_id") or "")
+        if url and url in letter:
+            cited = True
+        if rid and rid in letter:
+            cited = True
+    if passages and not cited:
+        issues.append("missing_citations")
+    if passages and ground < GROUNDING_FLOOR:
+        issues.append(f"low_grounding:{ground:.2f}")
+
+    return {
+        "passed": not issues,
+        "issues": issues,
+        "forbidden_hits": forbidden_hits,
+        "grounding_score": ground,
+        "missing_amounts": missing,
+        "source": "rules",
+    }
+
+
+def llm_judge(letter: str, locked: dict) -> dict | None:
+    """Optional faithfulness judge. Returns None when no API key is configured."""
+    if not llm_configured():
+        return None
+    try:
+        from langchain_openai import ChatOpenAI
+        import json
+
+        from .config import model_name, openai_api_key, openai_base_url
+
+        llm = ChatOpenAI(
+            model=model_name(),
+            temperature=0,
+            api_key=openai_api_key(),
+            base_url=openai_base_url(),
+        )
+        prompt = (
+            "Score this inquiry letter. Reply with JSON only: "
+            '{"faithfulness": 0-1, "coverage": 0-1, "has_disclaimer": true/false, "notes": "..."} . '
+            "Faithfulness is 0 if any dollar amount disagrees with the locked table. "
+            "This is an educational letter; it must not say the patient was overcharged.\n\n"
+            f"LOCKED:\n{json.dumps(locked, default=str)[:4000]}\n\nLETTER:\n{letter[:4000]}"
+        )
+        resp = llm.invoke(prompt)
+        content = resp.content if isinstance(resp.content, str) else str(resp.content)
+        content = content.strip()
+        if content.startswith("```"):
+            import re as _re
+
+            content = _re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
+        data = json.loads(content)
+        return {
+            "faithfulness": float(data.get("faithfulness", 0)),
+            "coverage": float(data.get("coverage", 0)),
+            "has_disclaimer": bool(data.get("has_disclaimer", False)),
+            "notes": str(data.get("notes") or ""),
+            "source": "llm_judge",
+        }
+    except Exception as exc:
+        return {"source": "llm_judge_error", "error_type": type(exc).__name__}
+
+
+def review(letter: str, locked: dict, passages: list[dict] | None = None, use_judge: bool = True) -> dict:
+    result = rule_review(letter, locked, passages)
+    if use_judge:
+        judged = llm_judge(letter, locked)
+        if judged is not None:
+            result["llm_judge"] = judged
+            if judged.get("faithfulness") is not None and float(judged["faithfulness"]) < 0.8:
+                result["issues"] = list(result["issues"]) + ["llm_judge_faithfulness"]
+                result["passed"] = False
+    return result

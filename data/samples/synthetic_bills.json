@@ -1,0 +1,1730 @@
+[
+  {
+    "bill_id": "DEMO-0000-clean",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-07-21",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0000-clean\nService date: 2026-07-21\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 243.52 service 99214 as billed\nJ1100 1 10.80 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0000-clean",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-07-21",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 243.52,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 10.8,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0001-high_price",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-06-23",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0001-high_price\nService date: 2026-06-23\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 91.55 service 93000 as billed\n99214 1 523.85 service 99214 as billed",
+    "bill": {
+      "bill_id": "DEMO-0001-high_price",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-06-23",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 91.55,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 523.85,
+          "description_as_billed": "service 99214 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0002-ptp",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-08-18",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0002-ptp\nService date: 2026-08-18\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 133.94 service 93000 as billed\n80053 1 103.50 service 80053 as billed\n36415 1 28.75 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0002-ptp",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-08-18",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 133.94,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 103.5,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 28.75,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0003-mue",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-09-21",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0003-mue\nService date: 2026-09-21\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 25.25 flu vaccine administration as billed\nJ1100 40 441.60 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0003-mue",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-09-21",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 25.25,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 441.6,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0004-duplicate",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-09-21",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0004-duplicate\nService date: 2026-09-21\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 33.75 flu vaccine administration as billed\n99213 1 201.25 service 99213 as billed\n99213 1 201.25 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0004-duplicate",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-09-21",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 33.75,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 201.25,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 201.25,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0005-clean",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-01-20",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0005-clean\nService date: 2026-01-20\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 176.06 service 99213 as billed\n80053 1 93.15 service 80053 as billed",
+    "bill": {
+      "bill_id": "DEMO-0005-clean",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-01-20",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 176.06,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 93.15,
+          "description_as_billed": "service 80053 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0006-high_price",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-08-15",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0006-high_price\nService date: 2026-08-15\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 153.11 service 99213 as billed\n71045 1 388.71 service 71045 as billed",
+    "bill": {
+      "bill_id": "DEMO-0006-high_price",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-08-15",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 153.11,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "71045",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 388.71,
+          "description_as_billed": "service 71045 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0007-ptp",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-05-20",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0007-ptp\nService date: 2026-05-20\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 23.72 flu vaccine administration as billed\n80053 1 82.80 service 80053 as billed\n36415 1 23.00 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0007-ptp",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-05-20",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 23.72,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 82.8,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 23.0,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0008-mue",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-07-12",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0008-mue\nService date: 2026-07-12\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 161.16 service 99213 as billed\nJ1100 40 552.00 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0008-mue",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-07-12",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 161.16,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 552.0,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0009-duplicate",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-01-12",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0009-duplicate\nService date: 2026-01-12\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 174.29 service 99213 as billed\n99213 1 175.00 service 99213 as billed\n99213 1 175.00 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0009-duplicate",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-01-12",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 174.29,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0010-clean",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-06-24",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0010-clean\nService date: 2026-06-24\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 220.94 service 99214 as billed\nJ1100 1 10.80 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0010-clean",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-06-24",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 220.94,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 10.8,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0011-high_price",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-08-16",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0011-high_price\nService date: 2026-08-16\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 110.62 service 93000 as billed\n43239 1 2608.65 service 43239 as billed",
+    "bill": {
+      "bill_id": "DEMO-0011-high_price",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-08-16",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 110.62,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "43239",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 2608.65,
+          "description_as_billed": "service 43239 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0012-ptp",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-03-19",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0012-ptp\nService date: 2026-03-19\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 219.86 service 99214 as billed\n80053 1 82.80 service 80053 as billed\n36415 1 23.00 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0012-ptp",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-03-19",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 219.86,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 82.8,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 23.0,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0013-mue",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-04-12",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0013-mue\nService date: 2026-04-12\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 131.85 service 99213 as billed\nJ1100 40 441.60 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0013-mue",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-04-12",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 131.85,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 441.6,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0014-duplicate",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-09-18",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0014-duplicate\nService date: 2026-09-18\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 34.23 flu vaccine administration as billed\n99213 1 201.25 service 99213 as billed\n99213 1 201.25 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0014-duplicate",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-09-18",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 34.23,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 201.25,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 201.25,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0015-clean",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-01-22",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0015-clean\nService date: 2026-01-22\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 210.02 service 99214 as billed\n80053 1 81.00 service 80053 as billed",
+    "bill": {
+      "bill_id": "DEMO-0015-clean",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-01-22",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 210.02,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 81.0,
+          "description_as_billed": "service 80053 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0016-high_price",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-09-22",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0016-high_price\nService date: 2026-09-22\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 34.09 flu vaccine administration as billed\n99214 1 623.71 service 99214 as billed",
+    "bill": {
+      "bill_id": "DEMO-0016-high_price",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-09-22",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 34.09,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 623.71,
+          "description_as_billed": "service 99214 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0017-ptp",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-04-23",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0017-ptp\nService date: 2026-04-23\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 207.17 service 99214 as billed\n80053 1 90.00 service 80053 as billed\n36415 1 25.00 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0017-ptp",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-04-23",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 207.17,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 90.0,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 25.0,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0018-mue",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-02-19",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0018-mue\nService date: 2026-02-19\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 27.01 flu vaccine administration as billed\nJ1100 40 480.00 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0018-mue",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-02-19",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 27.01,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 480.0,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0019-duplicate",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-07-20",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0019-duplicate\nService date: 2026-07-20\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 114.87 service 93000 as billed\n99213 1 175.00 service 99213 as billed\n99213 1 175.00 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0019-duplicate",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-07-20",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 114.87,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0020-clean",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-03-27",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0020-clean\nService date: 2026-03-27\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 30.17 flu vaccine administration as billed\nJ1100 1 10.80 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0020-clean",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-03-27",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 30.17,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 10.8,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0021-high_price",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-07-10",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0021-high_price\nService date: 2026-07-10\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 25.98 flu vaccine administration as billed\n43239 1 2549.10 service 43239 as billed",
+    "bill": {
+      "bill_id": "DEMO-0021-high_price",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-07-10",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 25.98,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "43239",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 2549.1,
+          "description_as_billed": "service 43239 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0022-ptp",
+    "hospital_name": "Lakeside Example Medical Center",
+    "service_date": "2026-01-23",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Lakeside Example Medical Center\nAccount: DEMO-0022-ptp\nService date: 2026-01-23\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 238.14 service 99214 as billed\n80053 1 103.50 service 80053 as billed\n36415 1 28.75 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0022-ptp",
+      "hospital_name": "Lakeside Example Medical Center",
+      "provider_name": "",
+      "service_date": "2026-01-23",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 238.14,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 103.5,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 28.75,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0023-mue",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-04-13",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0023-mue\nService date: 2026-04-13\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 25.84 flu vaccine administration as billed\nJ1100 40 480.00 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0023-mue",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-04-13",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 25.84,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 480.0,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0024-duplicate",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-05-27",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0024-duplicate\nService date: 2026-05-27\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 178.69 service 99213 as billed\n99213 1 175.00 service 99213 as billed\n99213 1 175.00 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0024-duplicate",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-05-27",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 178.69,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0025-clean",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-05-24",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0025-clean\nService date: 2026-05-24\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 30.06 flu vaccine administration as billed\n80053 1 81.00 service 80053 as billed",
+    "bill": {
+      "bill_id": "DEMO-0025-clean",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-05-24",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 30.06,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 81.0,
+          "description_as_billed": "service 80053 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0026-high_price",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-01-23",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0026-high_price\nService date: 2026-01-23\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 112.47 service 93000 as billed\n71045 1 408.21 service 71045 as billed",
+    "bill": {
+      "bill_id": "DEMO-0026-high_price",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-01-23",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 112.47,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "71045",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 408.21,
+          "description_as_billed": "service 71045 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0027-ptp",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-09-17",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0027-ptp\nService date: 2026-09-17\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 24.97 flu vaccine administration as billed\n80053 1 82.80 service 80053 as billed\n36415 1 23.00 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0027-ptp",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-09-17",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 24.97,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 82.8,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 23.0,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0028-mue",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-02-21",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0028-mue\nService date: 2026-02-21\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 109.28 service 93000 as billed\nJ1100 40 480.00 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0028-mue",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-02-21",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 109.28,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 480.0,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0029-duplicate",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-09-12",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0029-duplicate\nService date: 2026-09-12\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 152.02 service 99213 as billed\n99213 1 175.00 service 99213 as billed\n99213 1 175.00 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0029-duplicate",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-09-12",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 152.02,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0030-clean",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-02-27",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0030-clean\nService date: 2026-02-27\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 222.64 service 99214 as billed\nJ1100 1 10.80 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0030-clean",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-02-27",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 222.64,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 10.8,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0031-high_price",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-08-27",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0031-high_price\nService date: 2026-08-27\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 172.72 service 99213 as billed\n99214 1 954.61 service 99214 as billed",
+    "bill": {
+      "bill_id": "DEMO-0031-high_price",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-08-27",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 172.72,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 954.61,
+          "description_as_billed": "service 99214 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0032-ptp",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-03-26",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0032-ptp\nService date: 2026-03-26\nPayer: Sample Health Plan\nCode Units Charge Description as billed\nG0008 1 22.10 flu vaccine administration as billed\n80053 1 82.80 service 80053 as billed\n36415 1 23.00 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0032-ptp",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-03-26",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "G0008",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 22.1,
+          "description_as_billed": "flu vaccine administration as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 82.8,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 23.0,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0033-mue",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-02-18",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0033-mue\nService date: 2026-02-18\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 202.80 service 99214 as billed\nJ1100 40 480.00 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0033-mue",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-02-18",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 202.8,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 480.0,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0034-duplicate",
+    "hospital_name": "Cedar Brook Teaching Hospital",
+    "service_date": "2026-09-27",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Cedar Brook Teaching Hospital\nAccount: DEMO-0034-duplicate\nService date: 2026-09-27\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 204.74 service 99214 as billed\n99213 1 161.00 service 99213 as billed\n99213 1 161.00 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0034-duplicate",
+      "hospital_name": "Cedar Brook Teaching Hospital",
+      "provider_name": "",
+      "service_date": "2026-09-27",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 204.74,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 161.0,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 161.0,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0035-clean",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-04-13",
+    "issue": "clean",
+    "planted_line_ids": [],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0035-clean\nService date: 2026-04-13\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 183.64 service 99213 as billed\n80053 1 81.00 service 80053 as billed",
+    "bill": {
+      "bill_id": "DEMO-0035-clean",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-04-13",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 183.64,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 81.0,
+          "description_as_billed": "service 80053 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0036-high_price",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-03-27",
+    "issue": "high_price",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0036-high_price\nService date: 2026-03-27\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 116.89 service 93000 as billed\n43239 1 1919.85 service 43239 as billed",
+    "bill": {
+      "bill_id": "DEMO-0036-high_price",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-03-27",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 116.89,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "43239",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 1919.85,
+          "description_as_billed": "service 43239 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0037-ptp",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-04-20",
+    "issue": "ptp",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0037-ptp\nService date: 2026-04-20\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n93000 1 124.36 service 93000 as billed\n80053 1 90.00 service 80053 as billed\n36415 1 25.00 service 36415 as billed",
+    "bill": {
+      "bill_id": "DEMO-0037-ptp",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-04-20",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "93000",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 124.36,
+          "description_as_billed": "service 93000 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "80053",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 90.0,
+          "description_as_billed": "service 80053 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "36415",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 25.0,
+          "description_as_billed": "service 36415 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0038-mue",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-01-11",
+    "issue": "mue",
+    "planted_line_ids": [
+      "L2"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0038-mue\nService date: 2026-01-11\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99214 1 216.17 service 99214 as billed\nJ1100 40 480.00 dexamethasone injection as billed",
+    "bill": {
+      "bill_id": "DEMO-0038-mue",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-01-11",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99214",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 216.17,
+          "description_as_billed": "service 99214 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "J1100",
+          "code_system": "hcpcs_ii",
+          "modifiers": [],
+          "units": 40.0,
+          "charge": 480.0,
+          "description_as_billed": "dexamethasone injection as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  },
+  {
+    "bill_id": "DEMO-0039-duplicate",
+    "hospital_name": "Riverside Demo Hospital",
+    "service_date": "2026-05-25",
+    "issue": "duplicate",
+    "planted_line_ids": [
+      "L3"
+    ],
+    "text": "Hospital: Riverside Demo Hospital\nAccount: DEMO-0039-duplicate\nService date: 2026-05-25\nPayer: Sample Health Plan\nCode Units Charge Description as billed\n99213 1 168.61 service 99213 as billed\n99213 1 175.00 service 99213 as billed\n99213 1 175.00 service 99213 as billed",
+    "bill": {
+      "bill_id": "DEMO-0039-duplicate",
+      "hospital_name": "Riverside Demo Hospital",
+      "provider_name": "",
+      "service_date": "2026-05-25",
+      "payer_name": "Sample Health Plan",
+      "plan_name": "",
+      "good_faith_estimate": null,
+      "lines": [
+        {
+          "line_id": "L1",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 168.61,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L2",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        },
+        {
+          "line_id": "L3",
+          "code": "99213",
+          "code_system": "cpt_number",
+          "modifiers": [],
+          "units": 1.0,
+          "charge": 175.0,
+          "description_as_billed": "service 99213 as billed"
+        }
+      ],
+      "extract_method": "synthetic"
+    }
+  }
+]

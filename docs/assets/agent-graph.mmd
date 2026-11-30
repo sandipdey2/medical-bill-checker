@@ -1,0 +1,22 @@
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 22, "padding": 6, "htmlLabels": true}, "themeVariables": {"fontSize": "14px"}}}%%
+flowchart TD
+  A[Uploaded bill: PDF or text] --> B[Safety guard: rules, not an LLM]
+  B -->|blocked| Z[Refuse, disclaimer, log]
+  B -->|passed| C[Extractor: gpt-4o-mini, bill to JSON]
+  C --> D[Code normalizer: HCPCS II, ICD-10-CM, code numbers]
+  D --> E[Planner: gpt-4o-mini, ReWOO plan]
+  E --> P1[Price agent]
+  E --> P2[NCCI coding agent]
+  E --> P3[Evidence RAG]
+  E --> P4[Stats agent: z-scores]
+  P1 --> F[Flag classifier: StandardScaler + LogisticRegression]
+  P2 --> F
+  P4 --> F
+  P1 --> G
+  P2 --> G
+  P3 --> G
+  P4 --> G
+  F --> G[Writer: gpt-4o-mini, findings + letter]
+  G --> H[Reviewer: rule checks + LLM-as-judge]
+  H -->|revise, max 2| G
+  H -->|pass or cap reached| I[Finalize: report, citations, draft letter]
