@@ -168,6 +168,10 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
 - Check your setup: `python scripts/verify_observability.py --repeat 1` prints per-backend send counts (no keys, no bill text)
 - Compose stack: `docker compose -f docker-compose.monitoring.yml up -d --build --wait` (verified on macOS Docker Desktop, 2026-11-30)
 
+## Screenshots
+
+Run evidence captured on 2026-11-30 (deployed app, FastAPI, DVC, LangSmith, Phoenix, Grafana, Docker compose stack) is in [`screenshots/`](screenshots/). Its [README](screenshots/README.md) lists what each image shows and the numbers visible in it.
+
 ## Tests
 
 ```bash
