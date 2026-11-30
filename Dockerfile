@@ -5,6 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY billcheck ./billcheck
 COPY data/samples ./data/samples
+COPY data/processed ./data/processed
 COPY models ./models
 COPY params.yaml app.py ./
 ENV PYTHONUNBUFFERED=1
