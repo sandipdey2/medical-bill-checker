@@ -10,8 +10,8 @@
   "C": 4.0,
   "cv_roc_auc": 0.8073542004955077,
   "selection": "groupkfold_cv_roc_auc_on_train_states",
-  "model_path": "/workspace/medical-bill-checker/models/flag_classifier.joblib",
-  "mlflow": false,
+  "model_path": "models/flag_classifier.joblib",
+  "mlflow": true,
   "compared": [
     {
       "C": 0.25,

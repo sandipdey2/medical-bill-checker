@@ -11,10 +11,10 @@ from sklearn.metrics import accuracy_score, average_precision_score, precision_s
 from sklearn.model_selection import GroupKFold
 
 from billcheck.classifier import FEATURE_NAMES, save, train
-from billcheck.config import params_section
+from billcheck.config import load_params, params_section
 from billcheck.paths import models_dir
 
-from .common import processed_dir, write_json
+from .common import mlflow_tracking_uri, processed_dir, write_json
 
 
 def _metrics(y_true, proba, threshold: float = 0.5) -> dict:
@@ -93,9 +93,25 @@ def run() -> dict:
         mlflow = None
     experiment = cfg.get("experiment") or "billcheck-flag-classifier"
     if use_mlflow:
+        mlflow.set_tracking_uri(mlflow_tracking_uri())
         mlflow.set_experiment(experiment)
     ctx = mlflow.start_run(run_name="compare-C") if use_mlflow else None
     try:
+        if use_mlflow:
+            mlflow.log_params(
+                {
+                    "C_grid": json.dumps([float(c) for c in grid]),
+                    "cv_splits": n_splits,
+                    "max_iter": int(cfg.get("max_iter") or 1000),
+                    "class_weight": str(cfg.get("class_weight", "balanced")),
+                    "seed": int(load_params().get("seed") or 42),
+                    "min_recall_for_threshold": min_recall,
+                    "n_train_rows": int(len(train_df)),
+                    "n_test_rows": int(len(test_df)),
+                    "n_features": len(FEATURE_NAMES),
+                }
+            )
+            mlflow.set_tags({"stage": "train", "model": "logistic_regression", "split": "by_state"})
         for C in grid:
             inner = mlflow.start_run(run_name=f"C={C}", nested=True) if use_mlflow else None
             try:
@@ -104,6 +120,7 @@ def run() -> dict:
                 compared.append(row)
                 if use_mlflow:
                     mlflow.log_param("C", float(C))
+                    mlflow.log_param("cv_splits", n_splits)
                     mlflow.log_metric("cv_roc_auc", cv_auc)
             finally:
                 if inner is not None:
@@ -132,10 +149,17 @@ def run() -> dict:
                 "sklearn_version": sklearn.__version__,
             },
         )
-        best = {**best_metrics, "model_path": str(model_path), "mlflow": use_mlflow, "compared": compared}
+        best = {**best_metrics, "model_path": "models/" + model_path.name, "mlflow": use_mlflow, "compared": compared}
         if use_mlflow:
             mlflow.log_metrics({f"heldout_{k}": v for k, v in best_metrics.items() if isinstance(v, (int, float))})
             mlflow.log_param("winner_C", best_metrics["C"])
+            mlflow.log_artifact(str(models_dir() / "flag_classifier_meta.json"))
+            try:
+                import mlflow.sklearn
+
+                mlflow.sklearn.log_model(pipe, name="model", input_example=X_test[:2])
+            except Exception as exc:  # model logging is optional; metrics are the point
+                mlflow.set_tag("model_logging_error", type(exc).__name__)
     finally:
         if ctx is not None:
             mlflow.end_run()

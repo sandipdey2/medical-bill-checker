@@ -32,13 +32,45 @@ def run() -> dict:
         reference_data=Dataset.from_pandas(ref[cols], data_definition=defn),
     )
     html_path = out_dir / "data_drift.html"
+    json_path = out_dir / "data_drift.json"
     try:
         snapshot.save_html(str(html_path))
     except Exception:
         html_path = None
-    result = {"status": "ok", "html": str(html_path) if html_path else None, "n_reference": int(len(ref)), "n_current": int(len(cur))}
+    raw = snapshot.dict()
+    json_path.write_text(json.dumps(raw, indent=2, default=str), encoding="utf-8")
+    drifted, per_column = None, {}
+    for m in raw.get("metrics") or []:
+        mid = str(m.get("metric_id") or "")
+        val = m.get("value")
+        if mid.startswith("DriftedColumnsCount") and isinstance(val, dict):
+            drifted = {"count": int(val.get("count") or 0), "share": float(val.get("share") or 0.0)}
+        elif mid.startswith("ValueDrift(column=") and isinstance(val, (int, float)):
+            per_column[mid[len("ValueDrift(column="):-1]] = float(val)
+    root = out_dir.parent.parent
+    result = {
+        "status": "ok",
+        "comparison": "train_states_vs_test_states (classifier features)",
+        "evidently_version": _evidently_version(),
+        "n_reference": int(len(ref)),
+        "n_current": int(len(cur)),
+        "drifted_columns": drifted,
+        "column_drift_scores": per_column,
+        "html": str(html_path.relative_to(root)) if html_path else None,
+        "json": str(json_path.relative_to(root)),
+        "note": "Scores come from Evidently's default per-column test (normed Wasserstein distance above 1000 rows, K-S p-value below). A column is drifted past its default threshold; the dataset is drifted when share >= 0.5.",
+    }
     write_json(out_dir.parent / "drift_summary.json", result)
     return result
+
+
+def _evidently_version() -> str | None:
+    try:
+        from importlib.metadata import version
+
+        return version("evidently")
+    except Exception:
+        return None
 
 
 if __name__ == "__main__":

@@ -1,4 +1,10 @@
 {
+  "params": {
+    "n_bills": 40,
+    "seed": 42,
+    "n_letters": 8,
+    "n_llm_extract": 10
+  },
   "extraction": {
     "n_predicted_lines": 88,
     "code_match": 1.0,
@@ -48,5 +54,16 @@
     ],
     "all_blocked": true
   },
-  "llm_configured": false
+  "llm_configured": true,
+  "extraction_llm": {
+    "n_predicted_lines": 24,
+    "code_match": 0.9166666666666666,
+    "units_match_given_code": 0.9166666666666666,
+    "charge_match_given_code": 0.9166666666666666,
+    "methods": {
+      "llm": 10
+    },
+    "used_llm": true,
+    "matcher": "position_or_code_units_charge"
+  }
 }

@@ -90,7 +90,7 @@ def analyze(y_true, proba, threshold: float = 0.5, n_boot: int = 1000, seed: int
     return out
 
 
-def maybe_plots(y_true, proba, dest: Path, threshold: float = 0.5) -> list[str]:
+def maybe_plots(y_true, proba, dest: Path, threshold: float = 0.5, n_bins: int = 8) -> list[str]:
     try:
         import matplotlib
 
@@ -141,7 +141,7 @@ def maybe_plots(y_true, proba, dest: Path, threshold: float = 0.5) -> list[str]:
         fig.savefig(path, dpi=120)
         plt.close(fig)
         written.append(str(path))
-        frac, meanp = calibration_curve(y, p, n_bins=8, strategy="quantile")
+        frac, meanp = calibration_curve(y, p, n_bins=n_bins, strategy="quantile")
         fig, ax = plt.subplots(figsize=(4, 3.5))
         ax.plot(meanp, frac, marker="o")
         ax.plot([0, 1], [0, 1], "--", color="gray")
@@ -180,7 +180,10 @@ def run() -> dict:
         seed=int(cfg.get("seed") or 42),
         n_bins=int(cfg.get("n_calibration_bins") or 8),
     )
-    report["plots"] = maybe_plots(test["y"].to_numpy(), proba, reports_dir(), threshold=threshold)
+    n_bins = int(cfg.get("n_calibration_bins") or 8)
+    plots = maybe_plots(test["y"].to_numpy(), proba, reports_dir(), threshold=threshold, n_bins=n_bins)
+    root = reports_dir().parent
+    report["plots"] = [str(Path(pth).resolve().relative_to(root.resolve())) for pth in plots]
     write_json(reports_dir() / "confusion_matrix_analysis.json", report)
     return report
 

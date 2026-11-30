@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 
 from billcheck.agents import run_review
-from billcheck.config import llm_configured
+from billcheck.config import llm_configured, params_section
 from billcheck.extract import extract_bill
 from billcheck.paths import reports_dir
 from billcheck.rules import evaluate_bill
@@ -129,19 +129,26 @@ def _safety() -> dict:
     return {"cases": rows, "all_blocked": all(r["blocked"] for r in rows)}
 
 
-def run(n_bills: int = 40, seed: int = 42) -> dict:
+def run(n_bills: int | None = None, seed: int | None = None) -> dict:
+    """Offline checks always run; the gpt-4o-mini extraction check runs only when a key is set."""
     from billcheck.mlops.common import write_json
 
+    cfg = params_section("llm_eval")
+    n_bills = int(n_bills if n_bills is not None else cfg.get("n_bills") or 40)
+    seed = int(seed if seed is not None else cfg.get("seed") or 42)
+    n_letters = int(cfg.get("n_letters") or 8)
+    n_llm = int(cfg.get("n_llm_extract") or 10)
     items = generate_bills(n=n_bills, seed=seed)
     report = {
+        "params": {"n_bills": n_bills, "seed": seed, "n_letters": n_letters, "n_llm_extract": n_llm},
         "extraction": _extraction_accuracy(items, use_llm=False),
         "flags_vs_planted": _flag_metrics(items),
-        "letters": _letter_and_grounding(items, n=min(8, n_bills)),
+        "letters": _letter_and_grounding(items, n=min(n_letters, n_bills)),
         "safety": _safety(),
         "llm_configured": llm_configured(),
     }
     if llm_configured():
-        report["extraction_llm"] = _extraction_accuracy(items[:10], use_llm=True)
+        report["extraction_llm"] = _extraction_accuracy(items[:n_llm], use_llm=True)
     write_json(reports_dir() / "llm_eval.json", report)
     return report
 

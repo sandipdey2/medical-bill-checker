@@ -113,10 +113,26 @@ Optional MLOps environment (DVC, MLflow, Prefect, Evidently):
 ```bash
 python -m venv .venv-mlops
 source .venv-mlops/bin/activate
-pip install -r requirements-mlops.txt -r requirements.txt
-dvc repro
-python -m billcheck.mlops.deploy --dry-run
+pip install -r requirements.txt -r requirements-mlops.txt
+dvc repro                 # prepare -> train -> quality -> cm_analysis -> welch_stats -> drift_stats -> drift -> llm_eval
+dvc status                # "Data and pipelines are up to date."
+dvc metrics show          # every metrics JSON; `dvc params diff` shows params.yaml changes
+mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001   # experiment billcheck-flag-classifier (macOS AirPlay uses 5000)
+
+export PREFECT_HOME="$PWD/.prefect"                # isolated local Prefect DB
+prefect server start --host 127.0.0.1 --port 4200  # terminal 1, UI at http://127.0.0.1:4200
+export PREFECT_API_URL=http://127.0.0.1:4200/api   # terminal 2
+python -m billcheck.mlops.flow                     # one flow run, 8 tasks
+python -m billcheck.mlops.deploy --dry-run         # prints the params.yaml `deploy` schedule
+python -m billcheck.mlops.deploy                   # serves weekly-local (Mon 06:00 America/Los_Angeles)
 ```
+
+Notes: every `params.yaml` block is read by the stage that lists it in `dvc.yaml`. The model,
+train/test tables and reports are committed (the Cloud app reads them), so their DVC outs use
+`cache: false` and `dvc.lock` records their hashes. `data/raw/` (official CMS/NCCI downloads) is
+DVC-tracked but not a pipeline dependency, so a fresh clone runs `dvc repro` without it.
+`llm_eval` runs offline; with `OPENAI_API_KEY` (+ `OPENAI_BASE_URL` for Vocareum) it adds a
+gpt-4o-mini extraction check. Set `MLFLOW_TRACKING_URI` to log to a remote MLflow (e.g. DagsHub).
 
 Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit/secrets.toml`.
 

@@ -32,9 +32,9 @@
     }
   },
   "plots": [
-    "/workspace/medical-bill-checker/reports/confusion_matrix.png",
-    "/workspace/medical-bill-checker/reports/roc_curve.png",
-    "/workspace/medical-bill-checker/reports/pr_curve.png",
-    "/workspace/medical-bill-checker/reports/calibration_curve.png"
+    "reports/confusion_matrix.png",
+    "reports/roc_curve.png",
+    "reports/pr_curve.png",
+    "reports/calibration_curve.png"
   ]
 }

@@ -1,4 +1,25 @@
 {
-  "status": "skipped",
-  "reason": "evidently is not installed (see requirements-mlops.txt)"
+  "status": "ok",
+  "comparison": "train_states_vs_test_states (classifier features)",
+  "evidently_version": "0.7.14",
+  "n_reference": 173716,
+  "n_current": 50494,
+  "drifted_columns": {
+    "count": 4,
+    "share": 0.4444444444444444
+  },
+  "column_drift_scores": {
+    "log_tot_services": 0.11338517016386311,
+    "log_tot_providers": 0.24344085108343602,
+    "log_tot_benes": 0.12662518604249767,
+    "bene_day_share": 0.008710660788054913,
+    "place_facility": 0.002481445504478876,
+    "drug_flag": 0.0007019156318704996,
+    "is_hcpcs_ii": 0.0012097285548065878,
+    "log_national_services": 0.17184046252655555,
+    "lag_ratio": 0.03724566142128915
+  },
+  "html": "reports/drift/data_drift.html",
+  "json": "reports/drift/data_drift.json",
+  "note": "Scores come from Evidently's default per-column test (normed Wasserstein distance above 1000 rows, K-S p-value below). A column is drifted past its default threshold; the dataset is drifted when share >= 0.5."
 }

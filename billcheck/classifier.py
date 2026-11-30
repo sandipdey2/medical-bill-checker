@@ -20,7 +20,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .config import SEED, params_section
+from .config import SEED, load_params, params_section
 from .paths import models_dir
 
 FEATURE_NAMES = (
@@ -43,7 +43,18 @@ def _C() -> float:
     return float(params_section("train").get("C", 1.0))
 
 
+def _class_weight(raw):
+    if raw is None:
+        return "balanced"
+    if isinstance(raw, str) and raw.strip().lower() in {"none", "null", ""}:
+        return None
+    return raw
+
+
 def build_pipeline(C: float | None = None) -> Pipeline:
+    """Scaler + logistic regression; C, max_iter, class_weight and seed come from params.yaml."""
+    cfg = params_section("train")
+    seed = load_params().get("seed")
     return Pipeline(
         [
             ("scaler", StandardScaler()),
@@ -51,9 +62,9 @@ def build_pipeline(C: float | None = None) -> Pipeline:
                 "clf",
                 LogisticRegression(
                     C=_C() if C is None else C,
-                    max_iter=1000,
-                    random_state=SEED,
-                    class_weight="balanced",
+                    max_iter=int(cfg.get("max_iter") or 1000),
+                    random_state=int(seed) if seed is not None else SEED,
+                    class_weight=_class_weight(cfg.get("class_weight", "balanced")),
                 ),
             ),
         ]

@@ -6,6 +6,9 @@
   "label_year": 2024,
   "lag_ratio": "2023 submitted/allowed (lagged; not the 2024 label)",
   "split": "by_state",
+  "seed": 42,
+  "test_size": 0.25,
+  "outlier_percentile": 90.0,
   "split_justification": "Holding out entire states tests whether utilization/setting patterns generalize to geographies the model has not seen. The p90 label threshold is computed on training states only to avoid leakage.",
   "features": [
     "log_tot_services",
@@ -91,6 +94,6 @@
     "South Carolina",
     "Vermont"
   ],
-  "train_path": "/workspace/medical-bill-checker/data/processed/train.parquet",
-  "test_path": "/workspace/medical-bill-checker/data/processed/test.parquet"
+  "train_path": "data/processed/train.parquet",
+  "test_path": "data/processed/test.parquet"
 }

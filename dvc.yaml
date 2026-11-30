@@ -1,8 +1,15 @@
-# Local DVC pipeline. Run from the repo root (MLOps or dev env):
-#   dvc repro
+# Local DVC pipeline. Run from the repo root in the MLOps venv:
+#   dvc repro            # re-runs only stages whose deps/params changed
+#   dvc metrics show     # all metrics JSONs
+#   dvc params diff      # params.yaml vs last commit
 # Stages use the committed CMS / NCCI extracts under data/processed/.
-# Raw official files live in data/raw/ (gitignored, DVC-tracked); see scripts/download_data.py.
-# Synthetic bills are used only by the llm_eval end-to-end stage, not by prepare/train.
+# Raw official files live in data/raw/ (gitignored, DVC-tracked; see scripts/download_data.py).
+# They are NOT a pipeline dependency, so `dvc repro` works on a fresh clone without them.
+#
+# The trained model, the train/test tables and the reports are committed to git because the
+# Streamlit Cloud app and the tests read them. Those outs therefore use `cache: false`
+# (DVC tracks their hashes in dvc.lock but git stores the files), which avoids the
+# "output is already tracked by SCM" error.
 stages:
   prepare:
     cmd: python -m billcheck.mlops.prepare
@@ -10,12 +17,18 @@ stages:
       - billcheck/mlops/prepare.py
       - billcheck/classifier.py
       - billcheck/cms_data.py
+      - data/processed/cms_geo_rates_2023.parquet
       - data/processed/cms_geo_rates_2024.parquet
     params:
+      - seed
       - prepare
     outs:
-      - data/processed/train.parquet
-      - data/processed/test.parquet
+      - data/processed/train.parquet:
+          cache: false
+          persist: true
+      - data/processed/test.parquet:
+          cache: false
+          persist: true  # prepare rewrites only if the table changed (parquet bytes embed versions)
     metrics:
       - data/processed/prepare_summary.json:
           cache: false
@@ -26,11 +39,17 @@ stages:
       - data/processed/train.parquet
       - data/processed/test.parquet
       - billcheck/mlops/train.py
+      - billcheck/mlops/common.py
       - billcheck/classifier.py
     params:
+      - seed
       - train
+      - evaluate.min_recall
     outs:
-      - models/flag_classifier.joblib
+      - models/flag_classifier.joblib:
+          cache: false
+      - models/flag_classifier_meta.json:
+          cache: false
     metrics:
       - reports/train_metrics.json:
           cache: false
@@ -40,6 +59,7 @@ stages:
     deps:
       - data/processed/test.parquet
       - models/flag_classifier.joblib
+      - models/flag_classifier_meta.json
       - billcheck/mlops/quality.py
     params:
       - evaluate
@@ -53,6 +73,7 @@ stages:
     deps:
       - data/processed/test.parquet
       - models/flag_classifier.joblib
+      - models/flag_classifier_meta.json
       - billcheck/cm_analysis.py
     params:
       - cm_analysis
@@ -60,7 +81,15 @@ stages:
     metrics:
       - reports/confusion_matrix_analysis.json:
           cache: false
-
+    plots:
+      - reports/confusion_matrix.png:
+          cache: false
+      - reports/roc_curve.png:
+          cache: false
+      - reports/pr_curve.png:
+          cache: false
+      - reports/calibration_curve.png:
+          cache: false
 
   welch_stats:
     cmd: python -m billcheck.mlops.welch_stats
@@ -93,17 +122,27 @@ stages:
       - data/processed/train.parquet
       - data/processed/test.parquet
       - billcheck/mlops/drift.py
+    # Also writes reports/drift/data_drift.{html,json}. Those carry random ids and timestamps,
+    # so they are not DVC outs (they would always look modified) and stay out of git.
     metrics:
       - reports/drift_summary.json:
           cache: false
 
   llm_eval:
+    # Runs offline (rule/regex extraction, flags, template letters, safety). If OPENAI_API_KEY
+    # (and OPENAI_BASE_URL for Vocareum) is set, it adds a gpt-4o-mini extraction check.
     cmd: python -m billcheck.llm_eval
     deps:
       - billcheck/llm_eval.py
       - billcheck/agents.py
+      - billcheck/extract.py
+      - billcheck/rules.py
       - billcheck/synth.py
       - models/flag_classifier.joblib
+    params:
+      - llm_eval
+      - flags
+      - reviewer
     metrics:
       - reports/llm_eval.json:
           cache: false

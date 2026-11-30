@@ -1,5 +1,5 @@
 # Optional local MLOps / observability toolchain. NOT installed on Streamlit Community Cloud.
-#   python -m venv .venv-mlops && .venv-mlops/bin/pip install -r requirements-mlops.txt
+#   python -m venv .venv-mlops && .venv-mlops/bin/pip install -r requirements.txt -r requirements-mlops.txt
 # These pins overlap the runtime data-science stack so stages can import billcheck.*.
 pandas==2.3.3
 numpy==2.3.5
@@ -11,7 +11,11 @@ matplotlib==3.10.7
 pytest==8.4.2
 ruff==0.14.5
 mlflow==3.6.0
+# mlflow 3.6 imports sqlalchemy.pool.FallbackAsyncAdaptedQueuePool, removed in SQLAlchemy 2.1.
+sqlalchemy==2.0.44
 dvc==3.63.0
+# dvc 3.63 imports pathspec.patterns.gitwildmatch._DIR_MARK, removed in pathspec 1.x.
+pathspec==0.12.1
 prefect==3.4.23
 evidently==0.7.14
 statsmodels==0.14.5

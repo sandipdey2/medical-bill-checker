@@ -1,0 +1,302 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: python -m billcheck.mlops.prepare
+    deps:
+    - path: billcheck/classifier.py
+      hash: md5
+      md5: 200dc5df4ae350147966d1c94835f019
+      size: 9502
+    - path: billcheck/cms_data.py
+      hash: md5
+      md5: e965499ae88e5267e1f6f923d34bc166
+      size: 2051
+    - path: billcheck/mlops/prepare.py
+      hash: md5
+      md5: 8abc306f4aeaea2d31c2c792009bc57b
+      size: 9883
+    - path: data/processed/cms_geo_rates_2023.parquet
+      hash: md5
+      md5: 2dc799e69827e86859dc6b11fa39384d
+      size: 7026972
+    - path: data/processed/cms_geo_rates_2024.parquet
+      hash: md5
+      md5: d03d33d984f961506ffecac586053dbd
+      size: 7035585
+    params:
+      params.yaml:
+        prepare:
+          source: cms_geo
+          year: 2024
+          test_size: 0.25
+          split: by_state
+          min_states_for_p90: 10
+          outlier_percentile: 90
+        seed: 42
+    outs:
+    - path: data/processed/prepare_summary.json
+      hash: md5
+      md5: 75913ac9add617746e08e8f4444cfe4a
+      size: 2252
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 63ae1f471a36f29059c3bb767ba29fd7
+      size: 2095819
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: a303867e432fe2ffb142f8f967b4bdfa
+      size: 6863935
+  train:
+    cmd: python -m billcheck.mlops.train
+    deps:
+    - path: billcheck/classifier.py
+      hash: md5
+      md5: 200dc5df4ae350147966d1c94835f019
+      size: 9502
+    - path: billcheck/mlops/common.py
+      hash: md5
+      md5: 71c56be144be8f00c9c1a10bfba2def7
+      size: 965
+    - path: billcheck/mlops/train.py
+      hash: md5
+      md5: 916c2d92d627404729830413854a54f7
+      size: 7414
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 63ae1f471a36f29059c3bb767ba29fd7
+      size: 2095819
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: a303867e432fe2ffb142f8f967b4bdfa
+      size: 6863935
+    params:
+      params.yaml:
+        evaluate.min_recall: 0.8
+        seed: 42
+        train:
+          C: 1.0
+          C_grid:
+          - 0.25
+          - 1.0
+          - 4.0
+          cv_splits: 5
+          max_iter: 1000
+          class_weight: balanced
+          threshold: 0.5
+          experiment: billcheck-flag-classifier
+    outs:
+    - path: models/flag_classifier.joblib
+      hash: md5
+      md5: 49494c3d3cc3c2a083c6528a52668f34
+      size: 1633
+    - path: models/flag_classifier_meta.json
+      hash: md5
+      md5: 907168da486f21ecf2c483258df3b7aa
+      size: 320
+    - path: reports/train_metrics.json
+      hash: md5
+      md5: 8fb08fc2a332e3da0865c633e50acf6b
+      size: 727
+  quality:
+    cmd: python -m billcheck.mlops.quality
+    deps:
+    - path: billcheck/mlops/quality.py
+      hash: md5
+      md5: b79991c05537aa06c49b403a0ecd41e9
+      size: 2217
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 63ae1f471a36f29059c3bb767ba29fd7
+      size: 2095819
+    - path: models/flag_classifier.joblib
+      hash: md5
+      md5: 49494c3d3cc3c2a083c6528a52668f34
+      size: 1633
+    - path: models/flag_classifier_meta.json
+      hash: md5
+      md5: 907168da486f21ecf2c483258df3b7aa
+      size: 320
+    params:
+      params.yaml:
+        evaluate:
+          min_recall: 0.8
+          min_precision: 0.12
+          min_roc_auc: 0.8
+        train.threshold: 0.5
+    outs:
+    - path: reports/quality.json
+      hash: md5
+      md5: 285a502f33a76f2f2e3bb66968732d4a
+      size: 175
+  cm_analysis:
+    cmd: python -m billcheck.cm_analysis
+    deps:
+    - path: billcheck/cm_analysis.py
+      hash: md5
+      md5: 54f50766d14cc9376e9b3e8d72c650d5
+      size: 7350
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 63ae1f471a36f29059c3bb767ba29fd7
+      size: 2095819
+    - path: models/flag_classifier.joblib
+      hash: md5
+      md5: 49494c3d3cc3c2a083c6528a52668f34
+      size: 1633
+    - path: models/flag_classifier_meta.json
+      hash: md5
+      md5: 907168da486f21ecf2c483258df3b7aa
+      size: 320
+    params:
+      params.yaml:
+        cm_analysis:
+          bootstrap_resamples: 1000
+          seed: 42
+          n_calibration_bins: 8
+        train.threshold: 0.5
+    outs:
+    - path: reports/calibration_curve.png
+      hash: md5
+      md5: 94fa7a972b9603ad37322ae976e9b85d
+      size: 27021
+    - path: reports/confusion_matrix.png
+      hash: md5
+      md5: a02f25147e7ee639c25d4d5451bf22ab
+      size: 16297
+    - path: reports/confusion_matrix_analysis.json
+      hash: md5
+      md5: 7e6d635b730a2e18f77ce17dc7dccc62
+      size: 890
+    - path: reports/pr_curve.png
+      hash: md5
+      md5: 3c078119f6ff61bbd140d42d0162e65a
+      size: 19190
+    - path: reports/roc_curve.png
+      hash: md5
+      md5: e0b681b6367039b405a532b5bd6682bb
+      size: 29378
+  welch_stats:
+    cmd: python -m billcheck.mlops.welch_stats
+    deps:
+    - path: billcheck/mlops/welch_stats.py
+      hash: md5
+      md5: c2e909ec172dc20c9b00059bc45e5996
+      size: 2757
+    - path: billcheck/stats.py
+      hash: md5
+      md5: 6f365a000643f594901154c50cedf4a3
+      size: 3442
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 63ae1f471a36f29059c3bb767ba29fd7
+      size: 2095819
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: a303867e432fe2ffb142f8f967b4bdfa
+      size: 6863935
+    outs:
+    - path: reports/welch_stats.json
+      hash: md5
+      md5: 5ba47eb2330ec47a532e4e5be2acbc30
+      size: 1412
+  drift_stats:
+    cmd: python -m billcheck.drift_stats
+    deps:
+    - path: billcheck/drift_stats.py
+      hash: md5
+      md5: 40fbfecb11b792991466614828868ee3
+      size: 6861
+    - path: data/processed/cms_geo_rates_2023.parquet
+      hash: md5
+      md5: 2dc799e69827e86859dc6b11fa39384d
+      size: 7026972
+    - path: data/processed/cms_geo_rates_2024.parquet
+      hash: md5
+      md5: d03d33d984f961506ffecac586053dbd
+      size: 7035585
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 63ae1f471a36f29059c3bb767ba29fd7
+      size: 2095819
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: a303867e432fe2ffb142f8f967b4bdfa
+      size: 6863935
+    params:
+      params.yaml:
+        drift_stats:
+          n_bins: 8
+          epsilon: 0.0001
+          psi_stable_max: 0.1
+          psi_major_min: 0.25
+          alpha: 0.05
+    outs:
+    - path: reports/drift_stats.json
+      hash: md5
+      md5: c531efd0497f45f4df6ca7708479470f
+      size: 1362
+  drift:
+    cmd: python -m billcheck.mlops.drift
+    deps:
+    - path: billcheck/mlops/drift.py
+      hash: md5
+      md5: c053bb383f128af73d01df9bb1d9af0f
+      size: 3009
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 63ae1f471a36f29059c3bb767ba29fd7
+      size: 2095819
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: a303867e432fe2ffb142f8f967b4bdfa
+      size: 6863935
+    outs:
+    - path: reports/drift_summary.json
+      hash: md5
+      md5: 0618478cf698f3c428c76ff7e2287dfe
+      size: 976
+  llm_eval:
+    cmd: python -m billcheck.llm_eval
+    deps:
+    - path: billcheck/agents.py
+      hash: md5
+      md5: b5c2a378079ab9eca544e3046d8648b9
+      size: 13854
+    - path: billcheck/extract.py
+      hash: md5
+      md5: 1b41ed33834d0899255e5ac4565a37bc
+      size: 7848
+    - path: billcheck/llm_eval.py
+      hash: md5
+      md5: 8c3a1b0246f8fa7c176354db78496282
+      size: 5752
+    - path: billcheck/rules.py
+      hash: md5
+      md5: c9979aba8c25c2125bffb2416fa7ecbc
+      size: 8653
+    - path: billcheck/synth.py
+      hash: md5
+      md5: 7fc73a974c4ebd78c5df9ba189f83c5c
+      size: 10135
+    - path: models/flag_classifier.joblib
+      hash: md5
+      md5: 49494c3d3cc3c2a083c6528a52668f34
+      size: 1633
+    params:
+      params.yaml:
+        flags:
+          ratio_flag: 3.0
+          robust_z_flag: 3.0
+        llm_eval:
+          n_bills: 40
+          seed: 42
+          n_letters: 8
+          n_llm_extract: 10
+        reviewer:
+          max_revisions: 2
+          grounding_floor: 0.4
+    outs:
+    - path: reports/llm_eval.json
+      hash: md5
+      md5: b9fe16cc53a251182f1f01a00325c5fe
+      size: 1369

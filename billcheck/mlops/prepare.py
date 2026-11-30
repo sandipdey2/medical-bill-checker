@@ -69,9 +69,9 @@ def _with_ratio(df: pd.DataFrame, col: str = "ratio") -> pd.DataFrame:
 
 
 def build_frame(year: int = 2024) -> pd.DataFrame:
-    """2024 labels joined to 2023 (lagged) utilization and lag_ratio features."""
-    geo24 = load_geo(year=2024)
-    geo23 = load_geo(year=2023)
+    """`year` labels joined to `year - 1` (lagged) utilization and lag_ratio features."""
+    geo24 = load_geo(year=year)
+    geo23 = load_geo(year=year - 1)
     y24 = _with_ratio(_valid_states(geo24), "ratio")
     y23 = _with_ratio(_valid_states(geo23), "lag_ratio")
     keys = ["geo_desc", "code", "place_of_service"]
@@ -130,6 +130,23 @@ def _attach_label_and_features(part: pd.DataFrame, thresholds: pd.Series) -> pd.
     return out
 
 
+def _write_parquet_if_changed(frame: pd.DataFrame, path) -> bool:
+    """Rewrite only when the table content changed.
+
+    Parquet bytes embed the writer's pyarrow/pandas versions, so a byte-level rewrite of an
+    identical table would make git and `dvc status` report a change on every machine.
+    """
+    if path.is_file():
+        try:
+            old = pd.read_parquet(path)
+            pd.testing.assert_frame_equal(old, frame)
+            return False
+        except (AssertionError, ValueError, OSError):
+            pass
+    frame.to_parquet(path)
+    return True
+
+
 def run() -> dict:
     cfg = params_section("prepare")
     seed = int((load_params().get("seed") or cfg.get("seed") or 42))
@@ -137,6 +154,11 @@ def run() -> dict:
     test_size = float(cfg.get("test_size") or 0.25)
     min_states = int(cfg.get("min_states_for_p90") or 10)
     percentile = float(cfg.get("outlier_percentile") or 90)
+    split = str(cfg.get("split") or "by_state")
+    if split != "by_state":
+        raise ValueError(f"prepare.split={split!r} is not supported; only 'by_state' avoids geographic leakage")
+    if year not in (2024,):
+        raise ValueError(f"prepare.year={year} needs CMS geo extracts for {year} and {year - 1}; only 2024 (with 2023 lag) is committed")
     frame = build_frame(year=year)
     train_raw, test_raw = _split_by_state(frame, test_size=test_size, seed=seed)
     thresholds = _p90_by_code(train_raw, min_states=min_states, percentile=percentile)
@@ -146,16 +168,19 @@ def run() -> dict:
     train_path, test_path = dest / "train.parquet", dest / "test.parquet"
     # Do not write raw charge amounts into a second copy unnecessarily; keep them
     # for the welch/descriptive report but they are not model features.
-    train.to_parquet(train_path)
-    test.to_parquet(test_path)
+    _write_parquet_if_changed(train, train_path)
+    _write_parquet_if_changed(test, test_path)
     summary = {
         "source": "cms_physician_geo_2023_features_to_2024_labels",
         "unit": "state_code_place_of_service",
-        "label": f"2024 submitted_to_allowed > train-state p{percentile:.0f} by code",
-        "features_year": 2023,
-        "label_year": 2024,
-        "lag_ratio": "2023 submitted/allowed (lagged; not the 2024 label)",
-        "split": "by_state",
+        "label": f"{year} submitted_to_allowed > train-state p{percentile:.0f} by code",
+        "features_year": year - 1,
+        "label_year": year,
+        "lag_ratio": f"{year - 1} submitted/allowed (lagged; not the {year} label)",
+        "split": split,
+        "seed": seed,
+        "test_size": test_size,
+        "outlier_percentile": percentile,
         "split_justification": (
             "Holding out entire states tests whether utilization/setting patterns "
             "generalize to geographies the model has not seen. The p90 label "
@@ -179,8 +204,8 @@ def run() -> dict:
         "min_states_for_p90": min_states,
         "train_states": sorted(train["geo_desc"].unique().tolist()),
         "test_states": sorted(test["geo_desc"].unique().tolist()),
-        "train_path": str(train_path),
-        "test_path": str(test_path),
+        "train_path": "data/processed/" + train_path.name,
+        "test_path": "data/processed/" + test_path.name,
     }
     write_json(dest / "prepare_summary.json", summary)
     return summary

@@ -10,8 +10,6 @@ prepare:
   split: by_state
   min_states_for_p90: 10
   outlier_percentile: 90
-  # Synthetic bills are used only in llm_eval end-to-end tests, not to train the classifier.
-  n_synthetic_e2e: 40
 
 flags:
   ratio_flag: 3.0          # billed / sample Medicare allowed
@@ -19,7 +17,8 @@ flags:
 
 train:
   C: 1.0
-  C_grid: [0.25, 1.0, 4.0]  # MLflow comparison
+  C_grid: [0.25, 1.0, 4.0]  # MLflow comparison (one nested run per C)
+  cv_splits: 5              # GroupKFold by state on training states only
   max_iter: 1000
   class_weight: balanced
   threshold: 0.5
@@ -44,6 +43,13 @@ drift_stats:
   psi_major_min: 0.25
   alpha: 0.05
 
+llm_eval:
+  # Synthetic bills are used only in these end-to-end checks, not to train the classifier.
+  n_bills: 40
+  seed: 42
+  n_letters: 8
+  n_llm_extract: 10        # extra gpt-4o-mini extraction check, only when OPENAI_API_KEY is set
+
 reviewer:
   max_revisions: 2
   grounding_floor: 0.4
@@ -54,4 +60,4 @@ deploy:
   timezone: America/Los_Angeles
   paused: false
   tags: [billcheck, mlops, local]
-  description: "BillCheck MLOps pipeline (synthetic data, MLflow, confusion-matrix stats, Evidently), served locally."
+  description: "BillCheck MLOps pipeline (CMS geo data, MLflow, confusion-matrix stats, Evidently), served locally."
