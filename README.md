@@ -36,7 +36,7 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | KS / PSI / chi-square drift stats and confusion-matrix / Wilson / bootstrap / calibration analysis | Built |
 | LLM evaluation: extraction, flag P/R vs planted labels, grounding, safety red-team | Built (runs without a key) |
 | JSON logging + Loki / Alloy / Grafana compose stack | Built as config; **compose was not run in the dev environment (no Docker)** |
-| Telemetry: Grafana Cloud Loki review logs + metrics dashboard, OpenInference traces to Arize AX and Phoenix, LangSmith | Built, env-gated. **Verified 2026-11-30:** Loki push accepted (HTTP 204; Cloud read-back not possible with a write-only token), dashboard queries verified on local Loki/Grafana, traces confirmed in Arize AX and local Phoenix. LangSmith key valid but account trace quota exhausted (429), so no LangSmith traces stored |
+| Telemetry: Grafana Cloud Loki review logs + metrics dashboard, OpenInference traces to Arize AX and Phoenix, LangSmith | Built, env-gated. **Verified 2026-11-30:** Grafana Cloud Loki push and read-back (10 review lines queried back) and the metrics dashboard imported into Grafana Cloud with every panel returning data, traces confirmed in Arize AX and local Phoenix. LangSmith key valid but account trace quota exhausted (429), so no LangSmith traces stored |
 | Hospital MRF warehouse, complete Medicare pricer, OCR, Azure | **Not built** (MRFs were optional; download script can still fetch an example file) |
 
 ## Architecture
@@ -133,7 +133,7 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
    - `OPENAI_BASE_URL` — Vocareum (or other) OpenAI-compatible base URL, if required
    - `OPENAI_MODEL` must stay `gpt-4o-mini`
    - Optional telemetry (each block is independent; leave it out to keep it off):
-     - Grafana Cloud Loki via the OTLP gateway: `GRAFANA_OTLP_ENDPOINT` (e.g. `https://otlp-gateway-prod-us-west-0.grafana.net/otlp`), `GRAFANA_INSTANCE_ID` (stack id), `GRAFANA_CLOUD_TOKEN` (access-policy token with `logs:write`). Or native Loki push: `LOKI_URL`, `LOKI_USER`, `LOKI_API_KEY`
+     - Grafana Cloud Loki via the OTLP gateway: `GRAFANA_OTLP_ENDPOINT` (e.g. `https://otlp-gateway-prod-us-west-0.grafana.net/otlp`), `GRAFANA_INSTANCE_ID` (stack id), `GRAFANA_CLOUD_TOKEN` (access-policy token with `logs:write`). Or native Loki push (verified): `LOKI_URL` (e.g. `https://logs-prod-021.grafana.net`), `LOKI_USER` (the stack's Loki user id), `LOKI_API_KEY` (access-policy token with `logs:write`)
      - Arize AX: `ARIZE_SPACE_ID`, `ARIZE_API_KEY` (optional `ARIZE_PROJECT_NAME`, default `billcheck-agents`)
      - Phoenix Cloud: `PHOENIX_COLLECTOR_ENDPOINT` (your space URL), `PHOENIX_API_KEY`
      - LangSmith: `LANGSMITH_API_KEY` (optional `LANGSMITH_PROJECT`)
