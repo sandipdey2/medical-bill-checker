@@ -61,6 +61,8 @@ class Bill(BaseModel):
     good_faith_estimate: float | None = None
     lines: list[LineItem] = Field(default_factory=list)
     extract_method: str = "regex"
+    # Set only when the LLM extractor failed and regex parsing took over (no secrets).
+    extract_error: str = ""
 
 
 def classify_code(code: str) -> str:
@@ -226,8 +228,11 @@ def extract_bill(text: str | None = None, pdf_path: str | Path | None = None, us
     if use_llm and llm_configured():
         try:
             return _extract_llm(source)
-        except Exception:
+        except Exception as exc:
+            from .llm_errors import describe_llm_error
+
             bill = extract_regex(source)
             bill.extract_method = "regex_fallback"
+            bill.extract_error = describe_llm_error(exc)
             return bill
     return extract_regex(source)

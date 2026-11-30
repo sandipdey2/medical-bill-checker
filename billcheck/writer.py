@@ -123,18 +123,38 @@ def llm_letter(locked: dict, feedback: str = "", previous_letter: str = "") -> s
     return content.strip()
 
 
+def draft_letter_detailed(
+    locked: dict,
+    feedback: str = "",
+    use_llm: bool | None = None,
+    previous_letter: str = "",
+) -> tuple[str, str, str]:
+    """Return (letter, source, error).
+
+    source is 'llm', 'template' or 'template_fallback'. error is empty unless the LLM call
+    failed, in which case it names the failure (exception type, HTTP status, message with any
+    key-like text masked) so callers and tests can tell an outage from a normal template run.
+    """
+    if use_llm is None:
+        use_llm = llm_configured()
+    if use_llm and llm_configured():
+        try:
+            return llm_letter(locked, feedback=feedback, previous_letter=previous_letter), "llm", ""
+        except Exception as exc:
+            from .llm_errors import describe_llm_error
+
+            return template_letter(locked, feedback), "template_fallback", describe_llm_error(exc)
+    return template_letter(locked, feedback), "template", ""
+
+
 def draft_letter(
     locked: dict,
     feedback: str = "",
     use_llm: bool | None = None,
     previous_letter: str = "",
 ) -> tuple[str, str]:
-    """Return (letter, source) where source is 'llm' or 'template'."""
-    if use_llm is None:
-        use_llm = llm_configured()
-    if use_llm and llm_configured():
-        try:
-            return llm_letter(locked, feedback=feedback, previous_letter=previous_letter), "llm"
-        except Exception:
-            return template_letter(locked, feedback), "template_fallback"
-    return template_letter(locked, feedback), "template"
+    """Return (letter, source) where source is 'llm', 'template' or 'template_fallback'."""
+    letter, source, _ = draft_letter_detailed(
+        locked, feedback=feedback, use_llm=use_llm, previous_letter=previous_letter
+    )
+    return letter, source

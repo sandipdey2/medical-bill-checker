@@ -13,7 +13,7 @@ from .rag import query_from_flags, retrieve
 from .reviewer import review as review_letter
 from .rules import evaluate_bill
 from .safety import inspect
-from .writer import draft_letter, template_letter
+from .writer import draft_letter_detailed, template_letter
 
 
 class BillState(TypedDict, total=False):
@@ -31,6 +31,7 @@ class BillState(TypedDict, total=False):
     locked: dict
     letter: str
     letter_source: str
+    letter_error: str
     review: dict
     revisions: int
     feedback: str
@@ -197,13 +198,13 @@ def writer_agent(state: BillState) -> dict[str, Any]:
     locked = _build_locked(state)
     feedback = state.get("feedback") or ""
     previous = (state.get("letter") or "") if feedback else ""
-    letter, source = draft_letter(
+    letter, source, error = draft_letter_detailed(
         locked,
         feedback=feedback,
         use_llm=state.get("use_llm"),
         previous_letter=previous,
     )
-    return {"locked": locked, "letter": letter, "letter_source": source}
+    return {"locked": locked, "letter": letter, "letter_source": source, "letter_error": error}
 
 
 def reviewer_agent(state: BillState) -> dict[str, Any]:

@@ -32,6 +32,8 @@ ALLOWED_FIELDS = (
     "n_flagged",
     "use_llm",
     "exc_type",
+    "letter_error_type",
+    "extract_error_type",
     "review_id",
     "n_bill_flags",
     "llm_calls",
@@ -131,6 +133,13 @@ def review_event(
         "tokens_out": int(usage.get("tokens_out") or 0),
         "tokens_total": int(usage.get("tokens_total") or 0),
     }
+    from .llm_errors import error_type
+
+    # Exception class names only (e.g. "AuthenticationError"); never the message or key.
+    if (result or {}).get("letter_error"):
+        extra["letter_error_type"] = error_type(result["letter_error"])
+    if bill.get("extract_error"):
+        extra["extract_error_type"] = error_type(bill["extract_error"])
     if latency_ms is not None:
         extra["latency_ms"] = int(latency_ms)
     if trace_id:

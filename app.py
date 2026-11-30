@@ -163,6 +163,20 @@ st.caption(
     f"Revisions: {result.get('revisions') or 0} · "
     f"Grounding: {review.get('grounding_score', '—')}"
 )
+_llm_problems = [
+    f"{label} fell back to the rule-based path because the gpt-4o-mini call failed: {err}"
+    for label, err in (
+        ("Extraction", bill.get("extract_error")),
+        ("Letter drafting", result.get("letter_error")),
+    )
+    if err
+]
+if _llm_problems:
+    st.warning(
+        "\n\n".join(_llm_problems)
+        + "\n\nCheck OPENAI_API_KEY and OPENAI_BASE_URL in the app's secrets. "
+        "The figures and flags above do not depend on the LLM."
+    )
 for note in (result.get("classifier_findings") or {}).get("notes") or []:
     st.caption(note)
 
