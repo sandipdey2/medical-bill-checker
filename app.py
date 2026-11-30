@@ -38,6 +38,38 @@ def _copy_secrets_to_env() -> None:
 
 _copy_secrets_to_env()
 
+
+def _purge_stale_billcheck_modules() -> None:
+    """Drop cached `billcheck` modules when code or model files change on disk.
+
+    Streamlit Cloud pulls a new commit and reruns app.py, but modules already in
+    sys.modules (and the compiled LangGraph) stay in memory. A new model file
+    paired with old in-memory feature code caused an sklearn n_features
+    ValueError. Fingerprinting the package and models forces a clean re-import.
+    """
+    import sys
+
+    root = Path(__file__).resolve().parent
+    parts = []
+    for folder, pattern in (("billcheck", "*.py"), ("models", "*")):
+        for f in sorted((root / folder).rglob(pattern)):
+            try:
+                st_ = f.stat()
+            except OSError:
+                continue
+            parts.append(f"{f.relative_to(root)}:{st_.st_mtime_ns}:{st_.st_size}")
+    fingerprint = "|".join(parts)
+    previous = getattr(sys, "_billcheck_code_fingerprint", None)
+    # previous is None with billcheck already imported means an older app.py
+    # (without this guard) loaded it, so it may be stale too.
+    if previous != fingerprint:
+        for name in [m for m in sys.modules if m == "billcheck" or m.startswith("billcheck.")]:
+            del sys.modules[name]
+    sys._billcheck_code_fingerprint = fingerprint
+
+
+_purge_stale_billcheck_modules()
+
 import streamlit as st  # noqa: E402
 
 from billcheck.agents import run_review  # noqa: E402
@@ -121,6 +153,8 @@ st.caption(
     f"Revisions: {result.get('revisions') or 0} · "
     f"Grounding: {review.get('grounding_score', '—')}"
 )
+for note in (result.get("classifier_findings") or {}).get("notes") or []:
+    st.caption(note)
 
 st.subheader("Line review")
 rows = locked.get("lines") or []

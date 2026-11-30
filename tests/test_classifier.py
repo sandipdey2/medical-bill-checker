@@ -38,3 +38,30 @@ def test_features_do_not_use_contemporaneous_charges_as_lag_ratio():
     assert feats[FEATURE_NAMES.index("lag_ratio")] == 0.0
     with_lag = features_from_cms_row({**row, "lag_ratio": 2.5})
     assert with_lag[FEATURE_NAMES.index("lag_ratio")] == 2.5
+
+
+def test_committed_model_matches_feature_vector():
+    from billcheck.classifier import load_meta, load_model, model_mismatch_reason
+
+    pipe = load_model()
+    assert pipe is not None
+    meta = load_meta()
+    assert int(pipe.n_features_in_) == len(FEATURE_NAMES)
+    assert meta.get("feature_names") == list(FEATURE_NAMES)
+    assert model_mismatch_reason(pipe, meta) is None
+
+
+def test_score_rows_skips_mismatched_model_instead_of_crashing():
+    import numpy as np
+
+    from billcheck.classifier import score_rows
+    from billcheck.cms_data import extract_available
+
+    rng = np.random.default_rng(0)
+    stale = train(rng.normal(size=(60, 7)), np.array([0, 1] * 30))  # old 7-feature model
+    rules = {"line_results": [{"line_id": "L1", "code": "99213"}, {"line_id": "L2", "code": "71046"}]}
+    notes: list[str] = []
+    out = score_rows(rules, pipe=stale, state="CA", notes=notes)
+    assert [r["flag_probability"] for r in out] == [None, None]
+    if extract_available():
+        assert notes and "Classifier scores skipped" in notes[0]

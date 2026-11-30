@@ -6,6 +6,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.metrics import accuracy_score, average_precision_score, precision_score, recall_score, roc_auc_score
 from sklearn.model_selection import GroupKFold
 
@@ -121,7 +122,16 @@ def run() -> dict:
         best_metrics["cv_roc_auc"] = next(r["cv_roc_auc"] for r in compared if r["C"] == float(best_C))
         best_metrics["selection"] = "groupkfold_cv_roc_auc_on_train_states"
         model_path = save(pipe, models_dir() / "flag_classifier.joblib")
-        write_json(models_dir() / "flag_classifier_meta.json", {"threshold": best_metrics["threshold"], "C": best_metrics["C"]})
+        write_json(
+            models_dir() / "flag_classifier_meta.json",
+            {
+                "threshold": best_metrics["threshold"],
+                "C": best_metrics["C"],
+                "feature_names": list(FEATURE_NAMES),
+                "n_features": len(FEATURE_NAMES),
+                "sklearn_version": sklearn.__version__,
+            },
+        )
         best = {**best_metrics, "model_path": str(model_path), "mlflow": use_mlflow, "compared": compared}
         if use_mlflow:
             mlflow.log_metrics({f"heldout_{k}": v for k, v in best_metrics.items() if isinstance(v, (int, float))})

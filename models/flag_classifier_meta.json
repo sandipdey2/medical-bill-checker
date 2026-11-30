@@ -1,4 +1,17 @@
 {
   "threshold": 0.4057446588566071,
-  "C": 4.0
+  "C": 4.0,
+  "feature_names": [
+    "log_tot_services",
+    "log_tot_providers",
+    "log_tot_benes",
+    "bene_day_share",
+    "place_facility",
+    "drug_flag",
+    "is_hcpcs_ii",
+    "log_national_services",
+    "lag_ratio"
+  ],
+  "n_features": 9,
+  "sklearn_version": "1.7.2"
 }

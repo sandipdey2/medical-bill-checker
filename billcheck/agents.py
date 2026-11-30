@@ -128,8 +128,9 @@ def classifier_agent(state: BillState) -> dict[str, Any]:
     if not rules:
         raise RuntimeError("classifier requires rule_findings computed by the rules node")
     bill_state = ((state.get("bill") or {}).get("state") or "")
-    scored = score_rows(rules, state=bill_state)
-    return {"classifier_findings": {"lines": scored, "model": "StandardScaler+LogisticRegression"}}
+    notes: list[str] = []
+    scored = score_rows(rules, state=bill_state, notes=notes)
+    return {"classifier_findings": {"lines": scored, "model": "StandardScaler+LogisticRegression", "notes": notes}}
 
 
 def rag_agent(state: BillState) -> dict[str, Any]:

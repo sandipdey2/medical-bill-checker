@@ -36,6 +36,7 @@ FEATURE_NAMES = (
 )
 
 MODEL_NAME = "flag_classifier.joblib"
+META_NAME = "flag_classifier_meta.json"
 
 
 def _C() -> float:
@@ -140,6 +141,33 @@ def load_model(path: Path | None = None) -> Pipeline | None:
     return load(path)
 
 
+def load_meta(path: Path | None = None) -> dict:
+    import json
+
+    path = path or (models_dir() / META_NAME)
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def model_mismatch_reason(pipe, meta: dict | None = None) -> str | None:
+    """Return why a saved model cannot score the current feature vector, or None if it can.
+
+    Guards against a stale or mixed deploy (e.g. a pickled model trained on a
+    different feature set than the code now builds), which otherwise raises a
+    sklearn n_features ValueError deep inside predict_proba.
+    """
+    expected = len(FEATURE_NAMES)
+    n_in = getattr(pipe, "n_features_in_", None)
+    if n_in is not None and int(n_in) != expected:
+        return f"saved model expects {int(n_in)} features but the code builds {expected}"
+    names = (meta or {}).get("feature_names")
+    if names is not None and tuple(names) != FEATURE_NAMES:
+        return "saved model feature names differ from the code's FEATURE_NAMES"
+    return None
+
+
 def predict_proba(pipe: Pipeline, X) -> np.ndarray:
     return pipe.predict_proba(np.asarray(X, dtype=float))[:, 1]
 
@@ -195,8 +223,12 @@ def _prior_year_feature_row(geo23, code: str, state: str) -> dict | None:
     }
 
 
-def score_rows(rule_result: dict, pipe: Pipeline | None = None, state: str = "") -> list[dict]:
-    """Attach flag_probability from the 2023-feature / 2024-label model when a prior-year row exists."""
+def score_rows(rule_result: dict, pipe: Pipeline | None = None, state: str = "", notes: list | None = None) -> list[dict]:
+    """Attach flag_probability from the 2023-feature / 2024-label model when a prior-year row exists.
+
+    Never raises on a model/feature mismatch: scores become None and a note is
+    appended to `notes` so the review still completes on rules alone.
+    """
     from .cms_data import extract_available, load_geo
 
     pipe = pipe or load_model()
@@ -204,6 +236,12 @@ def score_rows(rule_result: dict, pipe: Pipeline | None = None, state: str = "")
     if not rows:
         return []
     if pipe is None or not extract_available():
+        return [dict(r, flag_probability=None) for r in rows]
+
+    reason = model_mismatch_reason(pipe, load_meta())
+    if reason:
+        if notes is not None:
+            notes.append(f"Classifier scores skipped: {reason}. Retrain with `python -m billcheck.mlops.train`.")
         return [dict(r, flag_probability=None) for r in rows]
 
     geo23 = load_geo(year=2023)
@@ -216,6 +254,11 @@ def score_rows(rule_result: dict, pipe: Pipeline | None = None, state: str = "")
             item["flag_probability"] = None
         else:
             feats = features_from_cms_row(feat_row)
-            item["flag_probability"] = float(predict_proba(pipe, [feats])[0])
+            try:
+                item["flag_probability"] = float(predict_proba(pipe, [feats])[0])
+            except ValueError as exc:
+                item["flag_probability"] = None
+                if notes is not None and not any("Classifier scores skipped" in n for n in notes):
+                    notes.append(f"Classifier scores skipped: {type(exc).__name__} while scoring.")
         out.append(item)
     return out
