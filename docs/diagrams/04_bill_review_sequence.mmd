@@ -1,0 +1,65 @@
+%% Sequence for one bill review through run_review / build_graph().
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
+sequenceDiagram
+    actor User
+    participant UI as Streamlit app.py
+    participant RR as run_review
+    participant SG as safety_guard
+    participant PL as planner
+    participant PR as pricing
+    participant RU as rules
+    participant CL as classifier
+    participant RA as rag
+    participant WR as writer
+    participant RV as reviewer
+    participant FZ as finalize
+    participant LLM as gpt-4o-mini
+
+    User->>UI: Paste bill text or upload a text PDF
+    UI->>RR: run_review(text, pdf_path, use_llm)
+    RR->>SG: inspect and redact input
+    alt blocked prompt injection or out of scope
+        SG->>FZ: status = blocked, letter_source = refuse
+        FZ-->>UI: blocked result
+        UI-->>User: Refusal plus disclaimer
+    else passed
+        SG->>PL: redacted_text
+        PL->>PL: extract_bill inside planner
+        opt use_llm and key configured
+            PL->>LLM: Map bill text to JSON schema
+            LLM-->>PL: Bill lines or regex fallback
+        end
+        par LangGraph fan-out of four specialists
+            PL->>PR: lookup_rate and line_stats
+            PL->>RU: evaluate_bill
+            PL->>CL: score_rows, or evaluate_bill if rule_findings missing
+            PL->>RA: retrieve k = 3, or evaluate_bill if rule_findings missing
+        end
+        PR-->>WR: price_findings
+        RU-->>WR: rule_findings
+        CL-->>WR: classifier_findings
+        RA-->>WR: rag_findings
+        WR->>WR: Build locked number table
+        alt use_llm and key configured
+            WR->>LLM: Draft letter from the locked table
+            LLM-->>WR: letter_source = llm, or template_fallback on error
+        else no key
+            WR->>WR: template_letter, letter_source = template
+        end
+        WR->>RV: letter, locked table, passages
+        RV->>RV: rule_review: disclaimer, citations, amounts, phrases, grounding
+        opt use_llm
+            RV->>LLM: optional llm_judge
+            Note over RV,LLM: Faithfulness below 0.8 can fail the review. The judge never replaces rule checks.
+        end
+        alt review passed
+            RV->>FZ: status = accepted
+        else status = revise and revisions under MAX_REVISIONS = 2
+            RV->>WR: feedback, revisions += 1
+        else revision cap reached
+            RV->>RV: template_letter, letter_source = template_capped
+            RV->>FZ: status = human_review
+        end
+        FZ-->>UI: final state
+        UI-->>User: Line table, draft letter, retrieved references
+    end

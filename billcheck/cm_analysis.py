@@ -90,7 +90,7 @@ def analyze(y_true, proba, threshold: float = 0.5, n_boot: int = 1000, seed: int
     return out
 
 
-def maybe_plots(y_true, proba, dest: Path) -> list[str]:
+def maybe_plots(y_true, proba, dest: Path, threshold: float = 0.5) -> list[str]:
     try:
         import matplotlib
 
@@ -103,15 +103,15 @@ def maybe_plots(y_true, proba, dest: Path) -> list[str]:
     p = np.asarray(proba).astype(float)
     written = []
     dest.mkdir(parents=True, exist_ok=True)
-    # confusion
-    tn, fp, fn, tp = confusion_matrix(y, (p >= 0.5).astype(int), labels=[0, 1]).ravel()
+    # confusion — use the same cutoff as analyze() / flag_classifier_meta.json
+    tn, fp, fn, tp = confusion_matrix(y, (p >= threshold).astype(int), labels=[0, 1]).ravel()
     fig, ax = plt.subplots(figsize=(4, 3.5))
     ax.imshow(np.array([[tn, fp], [fn, tp]]), cmap="Blues")
     for (i, j, val) in ((0, 0, tn), (0, 1, fp), (1, 0, fn), (1, 1, tp)):
         ax.text(j, i, str(val), ha="center", va="center")
     ax.set_xticks([0, 1], ["pred 0", "pred 1"])
     ax.set_yticks([0, 1], ["true 0", "true 1"])
-    ax.set_title("Confusion matrix")
+    ax.set_title(f"Confusion matrix (threshold={threshold:.4f})")
     fig.tight_layout()
     path = dest / "confusion_matrix.png"
     fig.savefig(path, dpi=120)
@@ -180,7 +180,7 @@ def run() -> dict:
         seed=int(cfg.get("seed") or 42),
         n_bins=int(cfg.get("n_calibration_bins") or 8),
     )
-    report["plots"] = maybe_plots(test["y"].to_numpy(), proba, reports_dir())
+    report["plots"] = maybe_plots(test["y"].to_numpy(), proba, reports_dir(), threshold=threshold)
     write_json(reports_dir() / "confusion_matrix_analysis.json", report)
     return report
 

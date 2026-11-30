@@ -54,7 +54,7 @@ This document maps a typical Udacity capstone rubric to files in this repository
 - **Features:** billed-to-allowed ratio, billed-to-cash ratio, robust z, units, units/MUE, PTP hit, duplicate hit. See `billcheck.classifier.FEATURE_NAMES`.
 - **Training data:** Synthetic bills from `billcheck.synth` (`seed=42`), labels from `evaluate_bill`. No real patient bills.
 - **Artifact:** `models/flag_classifier.joblib` (committed so Streamlit Cloud does not retrain).
-- **Threshold:** 0.5 (`params.yaml` `train.threshold`).
+- **Threshold:** Chosen on the training set in `billcheck/mlops/train.py`: the highest F1 among candidate cuts with recall ≥ `evaluate.min_recall` (0.80), otherwise maximum F1. The chosen value and `C` are written to `models/flag_classifier_meta.json`. The committed artifact uses threshold ≈ 0.4055 and `C=0.25`. `params.yaml` `train.threshold: 0.5` is only the fallback when that meta file is absent. The quality and `cm_analysis` stages read the meta threshold. The app does not apply this cutoff to displayed flags; it shows rule-engine flags and the raw `flag_probability`.
 - **Intended use:** Research/demo scoring next to the rule table. Not a payment-integrity production model.
 - **Out of scope:** Commercial adjudication, fraud determination, CPT coding advice.
 - **Metrics:** Written to `reports/train_metrics.json` and `reports/confusion_matrix_analysis.json` when the DVC/train stage is run. Re-run locally rather than treating a stale file as production evidence.

@@ -1,0 +1,38 @@
+%% System context for BillCheck. Runtime uses committed samples, not a live CMS feed.
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
+flowchart TB
+  subgraph users["Users"]
+    P[Patients]
+    A[Patient advocates]
+    C[Small clinics]
+  end
+
+  subgraph apps["Application entrypoints"]
+    ST["Streamlit app.py\nCommunity Cloud or local\nin-process graph"]
+    API["FastAPI billcheck.api\noptional /health and /analyze\nStreamlit does not call this"]
+  end
+
+  RR["billcheck.agents.run_review"]
+  G["LangGraph workflow"]
+  LLM["gpt-4o-mini\nonly when OPENAI_API_KEY is set"]
+  SAMPLES[("data/samples\nrates, illustrative NCCI,\nHCPCS II / ICD-10-CM,\nbilling-rule passages")]
+  MODEL[("models/flag_classifier.joblib")]
+
+  subgraph planned["Planned / not built"]
+    CMS["Official CMS PUF / hospital MRF warehouse"]
+    DL["scripts/download_data.py\ncatalog + optional download to data/raw"]
+  end
+
+  P --> ST
+  A --> ST
+  C --> ST
+  P -.-> API
+  A -.-> API
+  C -.-> API
+  ST --> RR
+  API --> RR
+  RR --> G
+  G -->|"extract and letter, key present"| LLM
+  G --> SAMPLES
+  G --> MODEL
+  DL -.->|"optional, gitignored, not a runtime dependency"| CMS

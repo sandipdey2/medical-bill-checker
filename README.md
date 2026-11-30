@@ -41,29 +41,11 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 
 ## Architecture
 
+Full diagrams, design decisions, assumptions, and limitations are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Mermaid sources and rendered PNGs are in [`docs/diagrams/`](docs/diagrams/). Regenerate the agent graph from the compiled LangGraph with `python scripts/export_graph.py`.
+
 The Streamlit app and the FastAPI service both call `billcheck.agents.run_review()`, which runs this graph **in process**. The Streamlit app does not depend on a running API.
 
-![BillCheck agent graph](docs/assets/agent-graph.png)
-
-```mermaid
-flowchart TD
-  A[Uploaded bill: PDF or text] --> B[Safety guard: rules, not an LLM]
-  B -->|blocked| Z[Refuse, disclaimer, log]
-  B -->|passed| C[Extractor: gpt-4o-mini or regex]
-  C --> D[Code normalizer]
-  D --> E[Planner: closed tool list]
-  E --> P1[Price agent]
-  E --> P2[NCCI-style rules]
-  E --> P3[Evidence RAG]
-  E --> P4[Stats and classifier]
-  P1 --> G[Writer: letter from a locked number table]
-  P2 --> G
-  P3 --> G
-  P4 --> G
-  G --> H[Reviewer: rules + optional LLM-as-judge]
-  H -->|revise, max 2| G
-  H -->|pass or cap reached| I[Finalize: report and draft letter]
-```
+![BillCheck LangGraph agent graph](docs/diagrams/02_agent_graph.png)
 
 Dollar amounts, z-scores, and edit hits are computed in Python and placed in a locked table. The writer may quote them; the reviewer rejects a draft that changes them, omits the disclaimer, skips citations, or uses forbidden phrases such as “you were overcharged.”
 

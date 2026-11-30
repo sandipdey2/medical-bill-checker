@@ -1,0 +1,42 @@
+%% Deployment and observability as implemented. Compose was not run in the dev box (no Docker).
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 18, "rankSpacing": 24}}}%%
+flowchart TB
+  subgraph cloud["Streamlit Community Cloud — built"]
+    APP["app.py at repo root runs the LangGraph in-process and does not call FastAPI"]
+    REQ["requirements.txt lean Cloud set, Python 3.12 in runtime.txt"]
+    SEC["st.secrets then environment: OPENAI_API_KEY and optional LangSmith or Arize keys"]
+    MODE["Template mode if no key: regex extraction and a template letter"]
+  end
+
+  subgraph localapi["Optional local API — built"]
+    FA["uvicorn billcheck.api:app — GET /health and POST /analyze, X-Request-ID JSON logs"]
+  end
+
+  subgraph compose["Local compose monitoring — config built, not started on the dev box"]
+    CAPI["api image billcheck:local on 127.0.0.1:8000"]
+    ALLOY["Alloy v1.22.0 on 127.0.0.1:12345 tails JSONL logs"]
+    LOKI["Loki 3.7.10 on 127.0.0.1:3100"]
+    GRAF["Grafana 12.1.0 on 127.0.0.1:3000, anonymous Viewer, BillCheck logs dashboard"]
+    CAPI --> ALLOY --> LOKI
+    GRAF --> LOKI
+  end
+
+  subgraph gated["Env-gated tracing — off without keys or packages"]
+    LS["LangSmith: LANGSMITH_API_KEY or LANGCHAIN_API_KEY, project billcheck-agents"]
+    AZ["Arize: ARIZE_SPACE_ID and ARIZE_API_KEY, project billcheck-agents, content hidden unless BILLCHECK_ARIZE_CAPTURE_CONTENT=1"]
+  end
+
+  subgraph prefect["Optional local Prefect — no Cloud, no work pool, no Docker"]
+    DEP["billcheck-mlops-pipeline / weekly-local, cron 0 6 * * 1 America/Los_Angeles, flow.serve"]
+  end
+
+  subgraph notbuilt["Planned / not built"]
+    AZURE["Azure app hosting"]
+    WARE["Full CMS warehouse behind the app"]
+  end
+
+  cloud ~~~ localapi
+  localapi ~~~ compose
+  compose ~~~ gated
+  gated ~~~ prefect
+  prefect ~~~ notbuilt

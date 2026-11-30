@@ -1,0 +1,58 @@
+%% Data and DVC pipeline as implemented in dvc.yaml and scripts/download_data.py.
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
+flowchart TD
+  CMS["Official CMS program pages and PUF URLs"]
+  DL["scripts/download_data.py\n--list, optional download"]
+  RAW["data/raw/  gitignored\nNOT a DVC dependency"]
+  SAMPLES["Committed data/samples/\nrates.csv, ncci_*_sample.csv,\nhcpcs_level2_sample.csv,\nicd10cm_sample.csv,\nbilling_rules.csv,\nsynthetic_bills.*"]
+  SYNTH["billcheck.synth.generate_bills\nparams.prepare.n_synthetic = 80\nseed 42"]
+
+  PREP["DVC prepare\nbillcheck.mlops.prepare\nfeatures + rule labels y"]
+  TRAINP["data/processed/train.parquet"]
+  TESTP["data/processed/test.parquet"]
+  SUM["data/processed/prepare_summary.json"]
+
+  TRAIN["DVC train\nStandardScaler + LogisticRegression\noptional MLflow C grid"]
+  MODEL["models/flag_classifier.joblib"]
+  META["models/flag_classifier_meta.json"]
+  TMET["reports/train_metrics.json"]
+
+  QUAL["DVC quality\nmin_recall 0.80, min_precision 0.70,\nmin_roc_auc 0.80"]
+  QREP["reports/quality.json"]
+  CM["DVC cm_analysis\nWilson, bootstrap, ECE"]
+  CMREP["reports/confusion_matrix_analysis.json"]
+  DS["DVC drift_stats\nKS, PSI, chi-square, BH"]
+  DSREP["reports/drift_stats.json"]
+  EV["DVC drift\nEvidently when installed"]
+  EVREP["reports/drift_summary.json"]
+  LLM["DVC llm_eval\nextraction, planted-flag P/R,\ngrounding, safety red-team"]
+  LLMREP["reports/llm_eval.json"]
+
+  CMS --> DL
+  DL -.-> RAW
+  SAMPLES --> PREP
+  SYNTH --> PREP
+  SAMPLES --> SYNTH
+  PREP --> TRAINP
+  PREP --> TESTP
+  PREP --> SUM
+  TRAINP --> TRAIN
+  TESTP --> TRAIN
+  TRAIN --> MODEL
+  TRAIN --> META
+  TRAIN --> TMET
+  MODEL --> QUAL
+  TESTP --> QUAL
+  QUAL --> QREP
+  MODEL --> CM
+  TESTP --> CM
+  CM --> CMREP
+  TRAINP --> DS
+  TESTP --> DS
+  DS --> DSREP
+  TRAINP --> EV
+  TESTP --> EV
+  EV --> EVREP
+  MODEL --> LLM
+  SYNTH --> LLM
+  LLM --> LLMREP

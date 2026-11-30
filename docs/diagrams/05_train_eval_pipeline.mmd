@@ -1,0 +1,25 @@
+%% Flag-classifier training and evaluation as implemented in billcheck/mlops and DVC stages.
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
+flowchart TD
+  SYN["generate_bills n=80, seed=42\nplanted issues plus template bills"]
+  RULES["evaluate_bill on each synthetic bill\ny = 1 if the line is rule-flagged"]
+  FEAT["Features FEATURE_NAMES:\nbilled_to_allowed, billed_to_cash,\nrobust_z, units, mue_ratio,\nptp_hit, duplicate_hit"]
+  SPLIT["train_test_split test_size=0.25\nstratify y, random_state=42"]
+  GRID["C grid 0.25, 1.0, 4.0\nclass_weight=balanced, max_iter=1000"]
+  THR["Threshold chosen on the training set:\nhighest F1 among recall >= 0.80\nelse max F1; default 0.5 if unused"]
+  BEST["Winner by test F1, then recall, then ROC-AUC\nsaved to flag_classifier.joblib\nthreshold and C in flag_classifier_meta.json"]
+  GATE["Quality gate on the held-out set:\nprecision >= 0.70, recall >= 0.80,\nROC-AUC >= 0.80"]
+  CMA["cm_analysis: confusion matrix,\nWilson intervals, 1000-bootstrap CIs,\nECE with 8 bins, optional ROC/PR/calibration plots"]
+  DRIFT["drift_stats: KS, PSI 8 quantile bins,\nchi-square, BH adjustment;\nmoderate PSI is a watch unless a\ncorrected test agrees. Evidently optional."]
+  EVAL["llm_eval: regex or LLM extraction accuracy,\nflag P/R vs planted line ids,\ngrounding, safety red-team cases"]
+  PREF["Optional Prefect flow billcheck-mlops-pipeline\nsame order, retries=2 every 10s,\nno retry on QualityGateError"]
+
+  SYN --> RULES --> FEAT --> SPLIT --> GRID --> THR --> BEST
+  BEST --> GATE
+  BEST --> CMA
+  SPLIT --> DRIFT
+  BEST --> EVAL
+  GATE --> PREF
+  CMA --> PREF
+  DRIFT --> PREF
+  EVAL --> PREF

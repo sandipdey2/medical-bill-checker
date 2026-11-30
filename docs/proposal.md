@@ -8,6 +8,8 @@
 
 This proposal describes a system that will actually be built. Stretch items are marked as stretch. A prior reviewer penalized overclaiming, so claims here are limited to what the public data, the licensing rules, and a six-week build can support.
 
+**Implementation note.** The shipped system is documented in [ARCHITECTURE.md](ARCHITECTURE.md) and the README. Several items were implemented differently than the original design below: the `planner` node is a deterministic closed tool list and does **not** call an LLM (extraction, not planning, may use gpt-4o-mini); retrieval queries are built from flags in Python, not by the LLM; the flag-classifier threshold is chosen on the training set (≈ 0.4055 in the committed `models/flag_classifier_meta.json`), not a fixed 0.5; MLflow and Evidently run only when those packages are installed; the LLM-as-judge is optional, env-gated on a key, and never replaces the rule reviewer. Lookups use committed sample tables; a full official CMS warehouse is not built.
+
 ## Contents
 
 1. [Problem and users](#1-problem-and-users)
@@ -50,7 +52,7 @@ There is no public, labeled dataset of “overcharged” bills. A charge that is
 4. Apply public National Correct Coding Initiative (NCCI) Procedure-to-Procedure (PTP) and Medically Unlikely Edit (MUE) checks.
 5. Retrieve billing-rule passages with citations (agentic RAG).
 6. Flag lines for review, using deterministic rules as the source of labels and a logistic regression as a secondary score.
-7. Draft an appeal or inquiry letter that quotes only computed figures, then pass the draft through a rule-based reviewer and an LLM-as-judge.
+7. Draft an appeal or inquiry letter that quotes only computed figures, then pass the draft through a rule-based reviewer and, when a key is configured, an optional LLM-as-judge that cannot override the rule verdict.
 
 **What the system will not do**
 
@@ -69,9 +71,9 @@ The Integrative Healthcare Diagnostic System (IHDS) confined the LLM to the writ
 | Step | Role of gpt-4o-mini | What remains deterministic |
 | --- | --- | --- |
 | Bill extraction | Map messy PDF or text into a JSON schema | Schema validation; PDF text layer via a parser |
-| Planning | ReWOO / plan-and-execute: emit a tool plan before any specialist runs | The tool set is closed; the plan is validated against allowed tools |
+| Planning | Not used. The `planner` node records a fixed closed tool list; it does not call an LLM. | All routing and the tool sequence are ordinary Python |
 | Specialists | Not used for arithmetic | Price, NCCI, and stats tools run in code, in parallel |
-| Evidence | Query formulation for retrieval | Retrieved passages and citations come from the index |
+| Evidence | Not used. The retrieval query is built from rule flags in Python (`query_from_flags`). | Retrieved passages and citations come from the TF-IDF index |
 | Writing | Findings narrative and appeal letter | All dollar figures, ratios, and edit IDs are injected from tool output and cannot be edited by the model |
 | Judging | LLM-as-judge scores faithfulness and required letter elements | A separate rule reviewer checks disclaimer, citations, exact figures, forbidden phrases, and a grounding floor |
 
@@ -263,7 +265,7 @@ Both sources are imperfect. Rule labels can disagree with what a payer would adj
 
 ## 6. Architecture
 
-The runtime is a LangGraph. The safety guard, normalizer, tools, flag rules, and rule-based reviewer are ordinary Python. gpt-4o-mini is used for extraction, planning, writing, and judging.
+The runtime is a LangGraph. The safety guard, planner, tools, flag rules, and rule-based reviewer are ordinary Python. gpt-4o-mini is used for extraction, writing, and optional judging when a key is set — not for planning or retrieval queries.
 
 **Figure 1. BillCheck agent graph.**
 
@@ -275,11 +277,11 @@ The runtime is a LangGraph. The safety guard, normalizer, tools, flag rules, and
 1. **Safety guard** (rules). Reject prompt-injection patterns, requests for dosing or diagnosis, requests to invent codes or hide findings, and clearly out-of-range values. Redact obvious identifiers (names, MRNs, SSNs, dates of birth, addresses, phone numbers, email) before any further step. Blocked inputs go to a refuse path and stop.
 2. **Extractor** (LLM). A PDF parser (`pypdf` or `pdfplumber`) supplies the text layer when one exists. gpt-4o-mini maps the text into a fixed JSON schema (hospital or provider name, dates, payer/plan if present, line items with raw description, code, modifiers, units, charge, and any adjustments). Schema validation rejects incomplete extracts and asks the model to retry once; a second failure marks the bill for manual review and continues only with valid lines.
 3. **Code normalizer** (rules). Strip punctuation, map modifiers, join HCPCS Level II and ICD-10-CM descriptors from public files, and keep CPT as a code number plus the billed or hospital-published description.
-4. **Planner** (LLM, ReWOO-style). The model emits a plan of tool calls with arguments (which hospital MRF, which state, which NCCI table, which manuals to retrieve). A validator accepts only tools from a closed list. Independent calls run in parallel. This is plan-and-execute / ReWOO, not an unbounded autonomous agent: there is no open web browse and no self-selected new tools.
+4. **Planner** (deterministic; ReWOO-style only in the sense that the tool sequence is fixed up front). The node records a closed list of tools and runs `extract_bill` (gpt-4o-mini or regex). It does not call an LLM to plan and cannot invent tools. Independent specialist calls then run in parallel.
 5. **Specialists in parallel** (code): price lookup, NCCI checks, TF-IDF RAG over billing rules, and regional/national statistics.
 6. **Flag classifier** (P3). A `StandardScaler` plus `LogisticRegression` (class weight balanced, documented cutoff) scores the probability that a line would be flagged by the rules. The displayed flag is still the rule outcome. The classifier is a secondary score and a baseline for evaluation, not the authority that creates a flag.
 7. **Writer** (LLM). Produces a findings summary and a draft inquiry or appeal letter. Computed numbers are passed in as a locked table; the prompt forbids changing them.
-8. **Reviewer** (rules + LLM-as-judge). The rule reviewer checks: disclaimer present; citations present; every dollar figure, ratio, and edit identifier matches the locked table; no forbidden phrases (for example, “this is fraud,” “you will win,” “you should stop your medication,” invented codes); grounding score at least 0.4, following the IHDS threshold. The LLM-as-judge scores faithfulness, coverage of flagged lines, and letter completeness. A failure returns to the writer with feedback, up to `MAX_REVISIONS = 2`. If the cap is hit, finalize swaps in a template letter that only lists the locked table, and marks the case for human review.
+8. **Reviewer** (rules + optional LLM-as-judge). The rule reviewer checks: disclaimer present; citations present; required billed amounts and billed total present; no forbidden phrases (for example, “you were overcharged,” “this is fraud,” “you will win,” “you should sue”); grounding score at least 0.4. When a key is set, an optional LLM-as-judge may attach faithfulness and coverage scores; a faithfulness score below 0.8 adds a failure, but the judge never replaces the rule verdict. A failure returns to the writer with feedback, up to `MAX_REVISIONS = 2`. If the cap is hit, the reviewer swaps in a template letter and marks the case for human review.
 
 ---
 
@@ -289,17 +291,17 @@ The runtime is a LangGraph. The safety guard, normalizer, tools, flag rules, and
 | --- | --- | --- | --- |
 | Safety guard | Rules | `billcheck/safety.py` | Injection, PHI redaction, scope, refuse path |
 | Extractor | LLM | `billcheck/extract.py` | PDF/text to validated bill JSON |
-| Normalizer | Rules | `billcheck/normalize.py` | Code cleanup; HCPCS II and ICD-10-CM lookup |
-| Planner | LLM | `billcheck/planner.py` | ReWOO plan against a closed tool list |
-| Price agent | Tool | `billcheck/tools/mrf.py`, `medicare.py`, `pfs.py`, `opps.py` | Hospital MRF and Medicare reference amounts |
-| NCCI coding agent | Tool | `billcheck/tools/ncci.py` | PTP unbundling and published MUE limits |
+| Normalizer | Rules | `billcheck/extract.py` (`classify_code`), `billcheck/rates.py` | Code-system tag; public HCPCS II / ICD-10-CM descriptions only |
+| Planner | Rules | `billcheck/agents.py` (`planner`) | Closed tool list and `extract_bill`; no LLM plan |
+| Price agent | Tool | `billcheck/rates.py`, `billcheck/stats.py` (`pricing` node) | Sample rate lookup by code number and z-scores |
+| NCCI coding agent | Tool | `billcheck/rules.py` (`rules` node) | Illustrative sample PTP and MUE checks |
 | Evidence agent | RAG | `billcheck/rag.py` | TF-IDF retrieval over the NCCI Policy Manual and CMS patient-bill pages, with citations |
 | Stats agent | Code | `billcheck/stats.py` | Z-scores, robust z-scores, Welch-style group comparisons vs state and national rates |
-| Flag classifier | sklearn | `billcheck/classify.py` | `StandardScaler` + `LogisticRegression` flag probability |
+| Flag classifier | sklearn | `billcheck/classifier.py` | `StandardScaler` + `LogisticRegression` flag probability |
 | Writer | LLM | `billcheck/writer.py` | Findings and draft letter from the locked number table |
 | Reviewer | Rules + LLM | `billcheck/reviewer.py` | Exact-number and disclaimer checks, grounding, LLM-as-judge |
 | Finalize | Rules | `billcheck/agents.py` | Template fallback, human-review flag, response package |
-| Synthetic bills | Generator | `billcheck/generate_bills.py` | Structured bills with injected, labeled issues; optional PDF render |
+| Synthetic bills | Generator | `billcheck/synth.py` | Structured bills with injected, labeled issues |
 
 **Locked number table (the LLM may quote, not edit).** For each line: billed amount, units, hospital gross, cash, min/max negotiated, matched payer-specific rate if any, 10th/median/90th allowed amounts if present in a 2026 MRF, Medicare average submitted / allowed / paid (with year, geography, and place of service), simplified PFS or Addendum B reference if computed, ratios, z-scores, PTP pairs, MUE values, and the rule IDs that fired.
 
@@ -311,9 +313,9 @@ The methods are reused at file level, not just named in passing. P5 is adapted h
 
 | Earlier capstone | Method reused | Planned BillCheck files | What will actually be built |
 | --- | --- | --- | --- |
-| **P2** statistical-analysis-project (Welch t-tests and group statistics) | Price z-scores and robust statistics against regional (state) and national Medicare submitted and allowed amounts; Welch t-tests or rank-based comparisons across hospitals or regions where sample sizes support them; multiple-testing correction when many codes are tested | `billcheck/stats.py`, `billcheck/tools/medicare.py`, `tests/test_stats.py`, `reports/price_stats.json` | For each flagged or scored line, compute a standard z-score and a robust (median / MAD) z-score versus the Geography and Service distribution. Document the reference year, geography, and place of service. Do not treat a large z-score as proof of an overcharge. |
-| **P3** breast-cancer-classification (`StandardScaler` + `LogisticRegression`) | The same model class, as a classifier that predicts which charges get flagged | `billcheck/classify.py`, `billcheck/mlops/train_classifier.py`, `tests/test_classify.py`, `models/` (DVC) | Features such as billed-to-allowed ratio, robust z-score, cash-price ratio when available, units vs MUE, PTP-hit indicator, and setting. Train and evaluate on rule-labeled and synthetically injected bills, with `class_weight="balanced"` and a documented cutoff (default 0.5). The rule engine remains the source of the displayed flag. |
-| **P5** generative-mnist (MLP GAN) | A generator of synthetic bills and line items for testing, with labeled overcharges and coding issues injected | `billcheck/generate_bills.py`, `data/synthetic/` (generated, not PHI), `tests/test_generate_bills.py` | A conditional generator over a structured bill representation (codes drawn from public lists, quantities, amounts around public rates). A simple tabular generative model (and a template baseline) will be compared; a small GAN or variational generator may be used if it beats the template baseline on a documented metric, but a template-plus-injection generator is sufficient and will ship. Some bills will be rendered to text-based PDFs for extraction tests. Each planted issue is stored as a label. This will not generate images of digits, and it will not claim photorealistic vendor-bill facsimiles. |
+| **P2** statistical-analysis-project (Welch t-tests and group statistics) | Price z-scores and robust statistics against regional (state) and national Medicare submitted and allowed amounts; Welch t-tests or rank-based comparisons across hospitals or regions where sample sizes support them; multiple-testing correction when many codes are tested | `billcheck/stats.py`, `billcheck/rates.py`, `tests/test_stats.py` | For each flagged or scored line, compute a standard z-score and a robust (median / MAD) z-score versus the Geography and Service distribution. Document the reference year, geography, and place of service. Do not treat a large z-score as proof of an overcharge. |
+| **P3** breast-cancer-classification (`StandardScaler` + `LogisticRegression`) | The same model class, as a classifier that predicts which charges get flagged | `billcheck/classifier.py`, `billcheck/mlops/train.py`, `tests/test_classifier.py`, `models/` | Features such as billed-to-allowed ratio, robust z-score, cash-price ratio when available, units vs MUE, PTP-hit indicator, and setting. Train and evaluate on rule-labeled and synthetically injected bills, with `class_weight="balanced"` and a threshold chosen on the training set (highest F1 among cuts with recall ≥ 0.80; `params.yaml` `train.threshold: 0.5` is only the fallback). The rule engine remains the source of the displayed flag. |
+| **P5** generative-mnist (MLP GAN) | A generator of synthetic bills and line items for testing, with labeled overcharges and coding issues injected | `billcheck/synth.py`, `data/samples/synthetic_bills.json`, `tests/test_synth.py` | A conditional generator over a structured bill representation (codes drawn from public lists, quantities, amounts around public rates). A simple tabular generative model (and a template baseline) will be compared; a small GAN or variational generator may be used if it beats the template baseline on a documented metric, but a template-plus-injection generator is sufficient and will ship. Some bills will be rendered to text-based PDFs for extraction tests. Each planted issue is stored as a label. This will not generate images of digits, and it will not claim photorealistic vendor-bill facsimiles. |
 | **P6** agentic-rag-system (LangGraph, input guard, TF-IDF RAG, reviewer with a grounding score) | The agentic RAG pattern over billing rules, plus the guard and reviewer pattern | `billcheck/agents.py`, `billcheck/safety.py`, `billcheck/rag.py`, `billcheck/reviewer.py`, `tests/test_rag.py`, `tests/test_reviewer.py` | TF-IDF (and the same retrieval interface used in P6) over the NCCI Policy Manual and selected CMS patient-bill pages. Citations are required in the write-up. Grounding must be at least 0.4 or the reviewer rejects the draft. |
 
 IHDS patterns that will also be borrowed, without copying that repository into this project: a safety gate before any LLM call; a rule-based reviewer that the writer cannot override; deterministic numbers the LLM cannot change; FastAPI plus Streamlit; and the MLOps and observability stack in Section 11.
@@ -413,9 +415,9 @@ Secrets (Vocareum, Arize, any later cloud credentials) stay in untracked env fil
 | --- | --- |
 | **1 — Data and contracts** | Repo skeleton, `params.yaml`, bill JSON schema, safety guard, download scripts for HCPCS Level II, ICD-10-CM, NCCI PTP/MUE, NCCI Policy Manual, Geography-and-Service extract, and the three starter hospital MRFs. DVC remotes and gitignore for large files. Written CPT-handling notes in the README. |
 | **2 — Deterministic tools** | MRF lookup, Medicare average lookup, simplified PFS and Addendum B references, PTP and MUE checkers, stats (z-scores, robust z, Welch tests where applicable). Unit tests with fixtures built from public rows, not from copied CPT descriptor tables. |
-| **3 — LLM extraction, planning, and RAG** | PDF/text extractor with schema retries; ReWOO planner; parallel specialist wiring in LangGraph; TF-IDF RAG with citations; first Streamlit and FastAPI paths on synthetic text bills. |
-| **4 — Synthetic bills, classifier, and letters** | Generator with injected labels and PDF rendering; logistic regression training and MLflow logging; writer, rule reviewer, LLM-as-judge, and template fallback. |
-| **5 — Evaluation and MLOps** | Held-out extraction and flag metrics, grounding and safety tests, Prefect local deployment, Evidently drift stage, Loki and Arize wiring. Freeze thresholds only if gates pass. |
+| **3 — LLM extraction and RAG** | PDF/text extractor with regex fallback; deterministic closed-list planner (no LLM plan); parallel specialist wiring in LangGraph; TF-IDF RAG with citations; first Streamlit and FastAPI paths on synthetic text bills. |
+| **4 — Synthetic bills, classifier, and letters** | Generator with injected labels; logistic regression training and optional MLflow logging when installed; writer, rule reviewer, optional LLM-as-judge, and template fallback. |
+| **5 — Evaluation and MLOps** | Held-out extraction and flag metrics, grounding and safety tests, Prefect local deployment, optional Evidently drift stage when installed, Loki and Arize wiring (env-gated). Freeze thresholds only if gates pass. |
 | **6 — Hardening and defense pack** | End-to-end demo script on the hand-made bills, documentation that describes only implemented behavior, known limitations, CPT and PHI notices, and a short walkthrough. Stretch items are left out of the demo unless they are finished and tested. |
 
 ---
@@ -432,7 +434,7 @@ Secrets (Vocareum, Arize, any later cloud credentials) stay in untracked env fil
 | Maryland and other OPPS exclusions | Do not use the outpatient PUF for excluded hospitals; prefer PFS and hospital MRFs |
 | Image-only or scanned PDFs | Version 1 supports text-based PDFs; OCR is stretch |
 | gpt-4o-mini extraction errors | Schema validation, one retry, line-level confidence, and evaluation on a hand-made set |
-| Planner invents tools or steps | Closed tool list and plan validation |
+| Planner invents tools or steps | The planner is a fixed Python list; it does not call an LLM and cannot add tools |
 | Writer alters numbers | Locked table + rule reviewer that rejects any mismatch |
 | Scope creep (full official pricer, national MRF warehouse, production Azure) | Called out as stretch; version 1 stays local and reference-based |
 
@@ -449,45 +451,23 @@ Secrets (Vocareum, Arize, any later cloud credentials) stay in untracked env fil
 
 ---
 
-## 16. Planned repository layout
+## 16. Repository layout (as built)
+
+The original plan listed separate `planner.py`, `normalize.py`, and CMS tool modules. Those responsibilities live in the files below.
 
 ```
+README.md, app.py, params.yaml, dvc.yaml
 billcheck/
-  README.md
-  params.yaml
-  dvc.yaml
-  billcheck/
-    agents.py
-    safety.py
-    extract.py
-    normalize.py
-    planner.py
-    stats.py
-    classify.py
-    generate_bills.py
-    rag.py
-    writer.py
-    reviewer.py
-    logging_config.py
-    arize_instrumentation.py
-    tools/
-      mrf.py
-      medicare.py
-      pfs.py
-      opps.py
-      ncci.py
-  api/app.py
-  app.py
-  billcheck/mlops/
-    flow.py
-    deploy.py
-    train_classifier.py
-    drift.py
-  monitoring/loki/
-  data/                  # DVC pointers only; raw PUFs and MRFs gitignored
-  tests/
-  reports/
-  docs/
+  agents.py          # LangGraph: safety_guard, planner, specialists, writer, reviewer, finalize
+  safety.py, extract.py, rates.py, stats.py, rules.py
+  classifier.py, synth.py, rag.py, writer.py, reviewer.py
+  api.py, logging_config.py, tracing.py, arize_tracing.py
+  cm_analysis.py, drift_stats.py, llm_eval.py
+  mlops/             # prepare, train, quality, drift, flow, deploy
+data/samples/        # committed sample tables; data/raw/ is gitignored
+models/flag_classifier.joblib
+monitoring/          # Loki, Alloy, Grafana provisioning
+tests/, reports/, docs/
 ```
 
 This proposal does not create the GitHub repository. Implementation would start only after the proposal is accepted.
