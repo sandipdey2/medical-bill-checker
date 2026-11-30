@@ -41,7 +41,7 @@ Documentation pages may show an AMA license interstitial. The download script us
 - **Label (2024):** submitted-to-allowed ratio above the training-states 90th percentile for that code (`min_states_for_p90=10`). This is a markup-outlier flag, not a legal overcharge finding.
 - **Features (2023 only):** log services / providers / beneficiaries, beneficiary-day share, facility setting, drug flag, HCPCS II flag, log national services, and `lag_ratio` (2023 submitted/allowed). 2024 charges and the 2024 ratio are not features.
 - **Split:** entire states are held out (`test_size=0.25`, stratified by census region, `seed=42`) so evaluation is on unseen geographies. The percentile is computed on training states only.
-- Rows after the inner year join: 173,716 train (40 states, positive rate 0.109) and 50,494 test (14 states, positive rate 0.073). The gap in positive rate is expected because the cutoff comes from training states only.
+- Rows after the inner year join: 173,716 train (40 states, positive rate 0.109) and 50,494 test (14 states, positive rate 0.072). The gap in positive rate is expected because the cutoff comes from training states only.
 
 ## Optional hospital MRFs
 

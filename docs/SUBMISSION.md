@@ -2,7 +2,7 @@
 
 Author: Sandip Dey. Companion to the README and `docs/proposal.md`.
 
-This document maps a typical Udacity capstone rubric to files in this repository, summarizes each module, records the flag-classifier model card, and states limitations of what was actually built.
+The final report, organised by the seven defense sections, is [FINAL_REPORT.md](FINAL_REPORT.md), and the final rubric traceability matrix is [RUBRIC_CHECKLIST.md](RUBRIC_CHECKLIST.md). This document maps the build requirements to files in this repository, summarizes each module, records the flag-classifier model card, and states limitations of what was actually built.
 
 ## Rubric-to-file map
 
@@ -19,7 +19,7 @@ This document maps a typical Udacity capstone rubric to files in this repository
 | Evaluation | `reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `billcheck/llm_eval.py` | Classifier metrics on held-out CMS states; llm_eval is synthetic e2e only |
 | Application UI / API | `app.py`, `billcheck/api.py` | Streamlit in-process graph; optional FastAPI |
 | Reproducible pipeline | `dvc.yaml`, `params.yaml`, `billcheck/mlops/` | Local DVC stages and an optional Prefect flow |
-| Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose was not run in the build environment |
+| Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose stack (api, Loki, Alloy, Grafana) verified healthy on macOS Docker Desktop on 2026-11-30 |
 | Privacy and safety | `billcheck/safety.py`, `reviewer.py`, tests | Redaction, injection/scope block, forbidden phrases, no PHI in the repo |
 | Cloud deploy | `app.py`, `requirements.txt`, `.streamlit/`, `.python-version`, `runtime.txt`, README deploy section | Lean deps, secrets fallback, template mode without a key |
 
@@ -30,7 +30,7 @@ This document maps a typical Udacity capstone rubric to files in this repository
 | `billcheck/extract.py` | PDF text (pypdf) + regex parser; optional LangChain gpt-4o-mini JSON extraction |
 | `billcheck/rates.py` | CMS geography rate lookup by code number and state, with sample-table fallback |
 | `billcheck/stats.py` | z-score, robust z (MAD), Welch t-test |
-| `billcheck/rules.py` | Official practitioner PTP/MUE (code numbers only), ratio/robust-z/duplicate flags |
+| `billcheck/rules.py` | Official practitioner PTP/MUE (code numbers only; sample tables only if the extract is missing), ratio/robust-z/duplicate flags |
 | `billcheck/classifier.py` | sklearn pipeline used as a secondary score |
 | `billcheck/synth.py` | Labeled synthetic bills + optional MLP GAN |
 | `billcheck/rag.py` | TF-IDF retrieval over paraphrased passages with URLs |
@@ -52,7 +52,7 @@ This document maps a typical Udacity capstone rubric to files in this repository
 - **Type:** `sklearn.pipeline.Pipeline` with `StandardScaler` then `LogisticRegression(max_iter=1000, random_state=42, class_weight="balanced")`.
 - **Task:** Predict whether a real CMS (state, code, place-of-service) row is a **markup outlier**: the 2024 submitted-to-allowed ratio is above the training-state 90th percentile for that code. This is not a legal overcharge label. The displayed bill flag remains the rule engine; the model is a secondary `flag_probability`.
 - **Features (2023 only):** `log_tot_services`, `log_tot_providers`, `log_tot_benes`, `bene_day_share`, `place_facility`, `drug_flag`, `is_hcpcs_ii`, `log_national_services`, `lag_ratio`. See `billcheck.classifier.FEATURE_NAMES`. `lag_ratio` is the 2023 submitted-to-allowed ratio (last year's markup), not the 2024 label. 2024 submitted, allowed, paid, and ratio values are not features, so the feature vector does not trivially encode the label.
-- **Training data:** Official CMS Medicare Physician & Other Practitioners by Geography and Service, 2023 features joined to 2024 labels. US states, DC, Puerto Rico, Guam, and the Virgin Islands. No real patient bills. Split: entire states held out (`test_size=0.25`, stratified by census region, `seed=42`); the percentile is computed on training states only, so evaluation is on unseen geographies. 173,716 train rows (40 states, positive rate 0.109) and 50,494 test rows (14 states, positive rate 0.073). The positive-rate gap is expected because the cutoff comes from training states.
+- **Training data:** Official CMS Medicare Physician & Other Practitioners by Geography and Service, 2023 features joined to 2024 labels. US states, DC, Puerto Rico, Guam, and the Virgin Islands. No real patient bills. Split: entire states held out (`test_size=0.25`, stratified by census region, `seed=42`); the percentile is computed on training states only, so evaluation is on unseen geographies. 173,716 train rows (40 states, positive rate 0.109) and 50,494 test rows (14 states, positive rate 0.072). The positive-rate gap is expected because the cutoff comes from training states.
 - **Artifact:** `models/flag_classifier.joblib` (committed so Streamlit Cloud does not retrain).
 - **Threshold and C:** `C` is chosen by 5-fold GroupKFold ROC-AUC on training states only (`C=4.0`, CV ROC-AUC ≈ 0.807). The threshold is chosen on the training set: the highest F1 among candidate cuts with recall ≥ 0.80. The committed artifact uses threshold ≈ 0.4057. `params.yaml` `train.threshold: 0.5` is only the fallback when the meta file is absent. The app does not apply this cutoff to displayed flags.
 - **Quality floors:** recall ≥ 0.80, ROC-AUC ≥ 0.80, and precision ≥ 0.12. The precision floor is honest for a recall-oriented operating point on a ~7–11% class; a 0.70 precision floor would abandon the recall goal.
@@ -70,6 +70,6 @@ This document maps a typical Udacity capstone rubric to files in this repository
 - Text-based PDFs only; there is no OCR.
 - The LLM, when used, is gpt-4o-mini only.
 - CPT descriptors are not redistributed.
-- The Docker Compose monitoring stack is provided but was **not started** in the environment that prepared this submission.
+- The Docker Compose monitoring stack was verified on the author's Mac (Docker Desktop) on 2026-11-30; it is a localhost demo, not a production deployment.
 - Streamlit Community Cloud and a Vocareum key must be configured by the author at deploy time.
 - A prior reviewer penalized overclaiming; this file describes only implemented behavior.

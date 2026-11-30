@@ -503,7 +503,7 @@ flowchart TB
     FA["uvicorn billcheck.api:app — GET /health and POST /analyze, X-Request-ID JSON logs"]
   end
 
-  subgraph compose["Local compose monitoring — config built, not started on the dev box"]
+  subgraph compose["Local compose monitoring — built, verified on macOS Docker Desktop 2026-11-30"]
     CAPI["api image billcheck:local on 127.0.0.1:8000"]
     ALLOY["Alloy v1.22.0 on 127.0.0.1:12345 tails JSONL logs"]
     LOKI["Loki 3.7.10 on 127.0.0.1:3100"]
@@ -539,7 +539,7 @@ flowchart TB
 
 - **Streamlit Community Cloud (built).** `app.py` at the repo root, `requirements.txt` (lean; not `requirements-mlops.txt`), `.python-version` and `runtime.txt` pin Python 3.12. Secrets: `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, optional LangSmith and Arize keys. If secrets are omitted, the app runs in template mode. Startup reads only `data/samples/` and the committed joblib.
 - **Local FastAPI (built).** `uvicorn billcheck.api:app --host 127.0.0.1 --port 8000`. Independent of Streamlit.
-- **Compose monitoring stack (config built; not started on the development box, which has no Docker).** `docker-compose.monitoring.yml` defines `api` (image `billcheck:local`), Grafana Alloy v1.22.0, Grafana Loki 3.7.10, and Grafana 12.1.0. Host ports bind to `127.0.0.1` only (`8000`, `3100`, `3000`, `12345`). Grafana is an anonymous Viewer, home dashboard "BillCheck logs (Loki)". Alloy tails host `./logs` and the API volume. The API writes JSONL when `BILLCHECK_LOG_FILE` is set. Logs include only allow-listed fields (no bill text, no secrets).
+- **Compose monitoring stack (built; verified healthy on macOS Docker Desktop on 2026-11-30; the Linux build box has no Docker).** `docker-compose.monitoring.yml` defines `api` (image `billcheck:local`), Grafana Alloy v1.22.0, Grafana Loki 3.7.10, and Grafana 12.1.0. Host ports bind to `127.0.0.1` only (`8000`, `3100`, `3000`, `12345`). Grafana is an anonymous Viewer, home dashboard "BillCheck logs (Loki)". Alloy tails host `./logs` and the API volume. The API writes JSONL when `BILLCHECK_LOG_FILE` is set. Logs include only allow-listed fields (no bill text, no secrets).
 - **Observability (env-gated; see [6.1](#61-observability-what-is-sent-and-what-was-verified)).** Grafana Cloud Loki review logs, OpenInference traces to Arize AX and Phoenix, and LangSmith runs. Each is off unless its keys are set; with no keys the app behaves exactly as before.
 - **Prefect local deploy (optional, built when the package is installed).** Described in [section 5](#5-training-and-evaluation-pipeline).
 - **Azure app hosting and a live official-CMS backend** are **planned / not built**.
@@ -577,19 +577,19 @@ Everything below is env-gated. With no keys the code paths are no-ops (covered b
 - **Local Loki/Grafana (earlier the same day):** 6 events pushed with native `/loki/api/v1/push` to a local Loki 3.x and queried back with the dashboard's LogQL (6 reviews; 4 `llm`/`llm`, 2 `regex`/`template`; p95 22.0 s; 19,591 tokens). The dashboard rendered every panel in a local Grafana 12.1.
 - **Arize AX:** project `billcheck-agents` holds the 10 review traces (trace ids match the log lines' `trace_id`), queried back through the Arize GraphQL API.
 - **Phoenix:** a local Phoenix 21 server received all 10 traces (154 spans) in project `billcheck-agents`; no Phoenix Cloud key was available, so Phoenix Cloud was not tested.
-- **LangSmith:** the key authenticates, but the account's monthly unique-trace limit is exhausted (HTTP 429 "Monthly unique traces usage limit exceeded"), so **no BillCheck traces are stored in LangSmith**. Wiring is in place; it will record once the quota resets or the plan is raised.
+- **LangSmith:** the first account's monthly unique-trace limit was exhausted (HTTP 429 "Monthly unique traces usage limit exceeded"). Later on 2026-11-30 a new account (US region, project `billcheck`) stored 3 gpt-4o-mini review traces, and their inputs showed the redacted bill, not the raw text (`screenshots/31-obs-langsmith-project.png`).
 
 Reproduce with `python scripts/verify_observability.py path/to/bill.txt --repeat 2` after setting the variables above; it prints per-backend send counts and trace ids, never keys or bill text.
 
 ### Assumptions
 
 - Streamlit Cloud can load the committed joblib and sample CSVs without a DVC pull.
-- Someone running the compose stack has Docker Desktop (or equivalent) and will create a `logs/` directory as the README describes. This environment did not start that stack.
+- Someone running the compose stack has Docker Desktop (or equivalent) and will create a `logs/` directory as the README describes. The stack was started and verified on the author's Mac on 2026-11-30.
 - Vocareum or another OpenAI-compatible base URL is supplied when the default OpenAI host is not the intended endpoint.
 
 ### Limitations
 
-- The compose stack was **not run** in the environment that prepared these docs.
+- The compose stack was verified on one Mac (Docker Desktop, 2026-11-30): api, Loki, Alloy and Grafana healthy, review logs visible in the "BillCheck logs (Loki)" dashboard. It is a localhost demo.
 - There is no production SLO, alerting sink, or multi-instance deployment.
 - Community Cloud and a Vocareum key are configured by the operator at deploy time; this repo does not contain those secrets.
 
@@ -666,5 +666,6 @@ flowchart TB
 | DVC stages | `dvc.yaml` |
 | Official URL catalog | `scripts/download_data.py` |
 | Compose stack | `docker-compose.monitoring.yml`, `monitoring/` |
+| Final report and rubric checklist | `docs/FINAL_REPORT.md`, `docs/RUBRIC_CHECKLIST.md` |
 | Submission map and model card | `docs/SUBMISSION.md` |
 | Product proposal | `docs/proposal.md` |

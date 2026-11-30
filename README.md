@@ -5,6 +5,7 @@ Educational tool that reads an itemized hospital or professional bill (plain tex
 It does **not** determine what a patient owes, detect fraud, or give legal, medical, or insurance advice. Flags mean “review this line.”
 
 **Author:** Sandip Dey  
+**Final report (seven defense sections):** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) · **Rubric checklist:** [docs/RUBRIC_CHECKLIST.md](docs/RUBRIC_CHECKLIST.md)  
 **Allowed model:** gpt-4o-mini only (via an OpenAI-compatible API, for example Vocareum). Without a key the app still runs in template mode.
 
 ## Users
@@ -36,7 +37,7 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | KS / PSI / chi-square drift stats and confusion-matrix / Wilson / bootstrap / calibration analysis | Built |
 | LLM evaluation: extraction, flag P/R vs planted labels, grounding, safety red-team | Built (runs without a key) |
 | JSON logging + Loki / Alloy / Grafana compose stack | Built and verified on macOS Docker Desktop (2026-11-30): api, Loki, Alloy and Grafana healthy; review logs visible in the "BillCheck logs (Loki)" dashboard |
-| Telemetry: Grafana Cloud Loki review logs + metrics dashboard, OpenInference traces to Arize AX and Phoenix, LangSmith | Built, env-gated. **Verified 2026-11-30:** Grafana Cloud Loki push and read-back (10 review lines queried back) and the metrics dashboard imported into Grafana Cloud with every panel returning data, traces confirmed in Arize AX and local Phoenix. LangSmith key valid but account trace quota exhausted (429), so no LangSmith traces stored |
+| Telemetry: Grafana Cloud Loki review logs + metrics dashboard, OpenInference traces to Arize AX and Phoenix, LangSmith | Built, env-gated. **Verified 2026-11-30:** Grafana Cloud Loki push and read-back (10 review lines queried back) and the metrics dashboard imported into Grafana Cloud with every panel returning data, traces confirmed in Arize AX and local Phoenix. LangSmith (new account, project `billcheck`): 3 gpt-4o-mini traces stored with redacted content. The first LangSmith account had hit its monthly trace quota (HTTP 429) |
 | Hospital MRF warehouse, complete Medicare pricer, OCR, Azure | **Not built** (MRFs were optional; download script can still fetch an example file) |
 
 ## Architecture
@@ -62,7 +63,7 @@ The **displayed** flag is always the rule engine (`billcheck/rules.py`). The cla
 
 ## Data sources
 
-The running app loads the committed extracts in `data/processed/` (CMS 2024 geography-and-service rates plus practitioner NCCI PTP/MUE; about 12.5 MB). See [docs/DATA_CARD.md](docs/DATA_CARD.md) for URLs, sizes, and row counts. Official raw files are downloaded by `python scripts/download_data.py --physician-geo --ncci-practitioner` into `data/raw/` (gitignored, DVC-tracked) and are not what the app reads. Other public sources:
+The running app loads the committed extracts in `data/processed/` (CMS 2024 geography-and-service rates plus practitioner NCCI PTP/MUE; about 8.1 MB). See [docs/DATA_CARD.md](docs/DATA_CARD.md) for URLs, sizes, and row counts. Official raw files are downloaded by `python scripts/download_data.py --physician-geo --ncci-practitioner` into `data/raw/` (gitignored, DVC-tracked) and are not what the app reads. Other public sources:
 
 - CMS Hospital Price Transparency: https://www.cms.gov/priorities/key-initiatives/hospital-price-transparency
 - CMS MRF templates: https://github.com/CMSgov/hospital-price-transparency

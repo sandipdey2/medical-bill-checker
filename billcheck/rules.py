@@ -1,4 +1,4 @@
-"""Deterministic review flags: illustrative NCCI-style PTP/MUE checks and price rules."""
+"""Deterministic review flags: CMS practitioner NCCI PTP/MUE checks (sample tables as fallback) and price rules."""
 
 from __future__ import annotations
 
@@ -11,6 +11,16 @@ from .extract import Bill, LineItem
 from .paths import samples_dir
 from .rates import lookup_rate
 from .stats import line_stats, ratio
+
+
+def _ncci_source() -> str:
+    """Which edit tables the PTP/MUE checks used: the committed CMS extract or the sample CSVs."""
+    from .cms_data import extract_available
+
+    processed = samples_dir().parent / "processed"
+    if extract_available() and (processed / "ncci_ptp.parquet").is_file() and (processed / "ncci_mue.parquet").is_file():
+        return "cms_ncci_practitioner"
+    return "sample_tables"
 
 
 @lru_cache(maxsize=1)
@@ -229,5 +239,5 @@ def evaluate_bill(bill: Bill) -> dict:
         "gfe": gfe_flag,
         "billed_total": round(total, 2),
         "any_flagged": any_flags,
-        "source": "sample_tables",
+        "source": _ncci_source(),
     }

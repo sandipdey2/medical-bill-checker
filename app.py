@@ -205,11 +205,11 @@ else:
     st.warning("No line items were extracted. Try the sample format: CODE UNITS CHARGE description.")
 
 if locked.get("ptp") or locked.get("mue") or locked.get("duplicates"):
-    st.subheader("Edit checks (illustrative sample tables)")
+    st.subheader("Edit checks (CMS practitioner NCCI, code numbers only)")
     if locked.get("ptp"):
-        st.write("PTP (illustrative):", locked["ptp"])
+        st.write("PTP pairs:", locked["ptp"])
     if locked.get("mue"):
-        st.write("MUE (illustrative):", locked["mue"])
+        st.write("MUE unit limits:", locked["mue"])
     if locked.get("duplicates"):
         st.write("Duplicates:", locked["duplicates"])
 

@@ -1,0 +1,279 @@
+# BillCheck: final project report
+
+**Medical Bill & Insurance Claim Checker** · Author: Sandip Dey · Final submission, 30 November 2026
+
+- Live app: https://medical-bill-checker-sandip.streamlit.app
+- Repository: https://github.com/sandipdey2/medical-bill-checker
+- Rubric traceability matrix: [RUBRIC_CHECKLIST.md](RUBRIC_CHECKLIST.md)
+- Supporting documents: [ARCHITECTURE.md](ARCHITECTURE.md) (diagrams and design decisions), [SUBMISSION.md](SUBMISSION.md) (module map and model card), [DATA_CARD.md](DATA_CARD.md) (data sources and sizes), [proposal.md](proposal.md) (original plan), [screenshots/](../screenshots/README.md) (run evidence)
+
+This report follows the seven sections required for the final defense. Every number in it comes from a committed artifact (`reports/*.json`, `models/flag_classifier_meta.json`, `data/processed/prepare_summary.json`, `params.yaml`) or from a dated verification run that is recorded in the screenshots. Where something was not built or did not work, the report says so.
+
+---
+
+## 1. Industry context and problem definition
+
+**The problem.** Since 2021, US hospitals have had to publish their prices ([45 CFR Part 180](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-E/part-180)). Patients still get itemized bills that are hard to check. Lines are written as procedure codes. Amounts are often gross charges rather than negotiated rates. Coding problems such as unbundled pairs or impossible unit counts are invisible to a non-expert. Medicare publishes reference payment amounts and the National Correct Coding Initiative (NCCI) edit tables, but they are large, technical files that patients cannot practically use.
+
+**Who it is for.**
+- Patients who want a structured reading of an itemized bill.
+- Patient advocates comparing line items against public reference rates and coding edits.
+- Small clinics taking a second look at itemized charges.
+
+**What BillCheck does.**
+1. It reads a pasted bill or a text-based PDF and extracts the line items (code, units, charge).
+2. It compares each line to the CMS Medicare geography-and-service averages for that code and state.
+3. It runs the official CMS practitioner NCCI PTP and MUE edits (code numbers only).
+4. It flags lines "for review", retrieves the billing-rule passages that support each flag, with citations, and drafts a polite inquiry letter.
+
+**What it deliberately does not do.** It does not decide what is owed. It does not detect fraud. It does not give legal, medical or insurance advice. A Medicare average is a reference point, not the patient's contracted rate. The scope statement lives in code (`billcheck/config.py` `DISCLAIMER`), and the reviewer rejects any letter that omits it.
+
+**Why this is a hard AI problem.** There is no public, labeled dataset of overcharged bills. A system that claims to "find overcharges" would be making claims it cannot validate. The design therefore separates three things:
+- deterministic, auditable flags;
+- a statistical model evaluated on a label that can actually be measured (CMS markup outliers);
+- an LLM used only for messy text: reading bills and writing letters.
+
+## 2. Integrated AI system overview
+
+BillCheck is a LangGraph workflow (`billcheck/agents.py`, `build_graph()`). It is called in process by both the Streamlit app (`app.py`) and the FastAPI service (`billcheck/api.py`, `GET /health` and `POST /analyze`).
+
+![Agent graph](diagrams/02_agent_graph.png)
+
+| Node | What it does | LLM? | Code |
+| --- | --- | --- | --- |
+| `safety_guard` | Blocks prompt injection, requests for diagnosis or dosing, and out-of-scope asks such as "invent a CPT descriptor". Redaction of PHI-like fields (names, addresses, DOB, MRN or account numbers, phone, email, SSN) runs in `run_review` before the graph starts, so no node, prompt or trace sees the raw paste | No | `billcheck/safety.py` |
+| `planner` | Records a fixed, closed tool list. It does not let an LLM choose tools | No | `agents.py` |
+| `rules` | Official practitioner NCCI PTP pairs, MUE unit limits and duplicate lines. Price rules: `HIGH_ALLOWED_RATIO` when billed ≥ 3.0× the Medicare average allowed, and `HIGH_ROBUST_Z` when the robust (median/MAD) z ≥ 3.0 (`params.yaml` `flags`). Also the $400 good-faith-estimate threshold. **These are the displayed flags** | No | `billcheck/rules.py`, `billcheck/stats.py` |
+| `pricing` | Looks up CMS 2024 geography-and-service rates by code number and state; computes ratios and z-scores | No | `billcheck/rates.py` |
+| `classifier` | A secondary markup-outlier probability from a logistic regression (StandardScaler + LogisticRegression, 9 features). It never hides or adds a displayed flag | No | `billcheck/classifier.py` |
+| `rag` | TF-IDF retrieval over paraphrased CMS/NCCI passages with source URLs. The query is built from the flags in Python | No | `billcheck/rag.py` |
+| `writer` | Writes the inquiry letter from a **locked table** of computed numbers and citations. Uses gpt-4o-mini when a key is set, otherwise a deterministic template | gpt-4o-mini | `billcheck/writer.py` |
+| `reviewer` | Rule checks: disclaimer present, citations present, every billed amount quoted exactly, no forbidden phrases ("you were overcharged", "this is fraud", "you should sue" and others), grounding score ≥ 0.4. An optional LLM judge can only add a failure. At most 2 revisions, then a template letter marked `human_review` | Optional judge | `billcheck/reviewer.py` |
+| `finalize` | Assembles the result and writes one allow-listed JSON log line | No | `agents.py`, `billcheck/logging_config.py` |
+
+Bill extraction (`billcheck/extract.py`) uses gpt-4o-mini JSON extraction when a key is set. Otherwise it uses pypdf plus a regex parser. gpt-4o-mini is the only model allowed: `model_name()` returns it even if `OPENAI_MODEL` names another model.
+
+**How the parts interact.** Python computes dollars, ratios, z-scores and edit hits. The LLM may quote them but cannot change them, because the reviewer compares the letter against the locked table. Without a key, the whole pipeline still runs in template mode. When an LLM call fails, the app falls back and shows the reason with any key masked (`billcheck/llm_errors.py`). The fallback is never silent.
+
+**Data.** The committed, descriptor-free extracts are listed in [DATA_CARD.md](DATA_CARD.md):
+- CMS 2024 geography-and-service rates (268,350 rows);
+- CMS 2023 rates (268,634 rows), used for lagged features and drift;
+- NCCI PTP (1,732,820 active pairs) and MUE (15,212 rows).
+
+The Cloud app loads about 8.1 MB.
+
+**MLOps and operations.**
+- DVC pipeline (`dvc.yaml`): prepare → train → quality → cm_analysis → welch_stats → drift_stats → drift → llm_eval.
+- MLflow comparison of `C`.
+- Prefect flow with a weekly deployment.
+- Evidently drift report.
+- JSON logs to Grafana Cloud Loki, with a metrics dashboard.
+- OpenInference traces to Arize AX and Phoenix, and LangSmith runs, all with redacted content.
+- A local Docker stack: API, Loki, Alloy and Grafana.
+
+See [ARCHITECTURE.md §5–6](ARCHITECTURE.md#5-training-and-evaluation-pipeline).
+
+## 3. Integration of prior capstone projects
+
+Four earlier course capstones are reused **at file level**. The reasons for integrating each one are below. The proposal ([proposal.md §8](proposal.md#8-reuse-of-earlier-capstones)) set out this mapping before the build.
+
+| Earlier capstone | What it contributed | How it was adapted for bills | Where | Why it belongs here |
+| --- | --- | --- | --- | --- |
+| **P2: Statistical analysis** (z-scores, Welch t-tests) | Robust statistics and hypothesis testing | Standard and robust (median/MAD) z-scores of a billed amount against the state-level CMS distribution for that code. This drives the `HIGH_ROBUST_Z` flag. Welch t-test of utilization for markup-outlier rows vs other rows. KS, PSI and chi-square drift tests with Benjamini–Hochberg correction | `billcheck/stats.py`, `billcheck/mlops/welch_stats.py`, `billcheck/drift_stats.py`, `tests/test_stats.py` | "Is this price unusual?" is a statistics question. A robust z is used because CMS prices are heavily skewed, so a mean-based z would be distorted by extreme values |
+| **P3: Breast-cancer classification** (StandardScaler + LogisticRegression) | The supervised-learning pipeline and its evaluation discipline | Same model class, `class_weight="balanced"`, trained on real CMS rows to predict a 2024 markup outlier from 2023 features. `C` chosen by GroupKFold on training states; whole states held out for testing | `billcheck/classifier.py`, `billcheck/mlops/train.py`, `models/flag_classifier.joblib` | Gives a learned, calibrated-in-principle score next to the rules, and an honest baseline. Logistic regression stays explainable on 9 features |
+| **P5: Generative MNIST** (MLP GAN) | Generative modeling for synthetic data | Not digit images. Template bills with planted issues (and an optional tiny NumPy MLP GAN over amount vectors) used **only** as end-to-end test inputs with known labels | `billcheck/synth.py`, `data/samples/synthetic_bills.json`, `billcheck/llm_eval.py` | Real patient bills cannot be used, so labeled synthetic bills are the only safe way to test extraction, flag recall and letter quality end to end |
+| **P6: Agentic RAG system** (LangGraph, guard, TF-IDF RAG, reviewer) | The orchestration, retrieval and safety pattern | LangGraph with an input guard, rules-first specialists running in parallel, TF-IDF retrieval over CMS/NCCI passages, and a reviewer with a grounding floor of 0.4 and a revision cap of 2 | `billcheck/agents.py`, `billcheck/safety.py`, `billcheck/rag.py`, `billcheck/reviewer.py` | Bills need cited, reviewable explanations, not free-form chat. The guard-then-reviewer pattern is what makes LLM writing safe here |
+
+The earlier **Integrative Healthcare Diagnostic System (IHDS)** capstone contributed design patterns, not code:
+- a safety gate before any LLM call;
+- a rule reviewer the writer cannot override;
+- numbers the LLM cannot change;
+- FastAPI plus Streamlit;
+- the MLOps and observability stack.
+
+BillCheck uses the LLM in more places than IHDS (extraction and writing), but still keeps all arithmetic in Python ([proposal.md §2](proposal.md#2-how-this-capstone-uses-the-llm-more-than-ihds)).
+
+**Why integrate rather than bolt on.** Each piece answers a different question, and they feed one another:
+- **P6** orchestrates the review.
+- **P2** decides whether a price is statistically unusual.
+- **P3** gives an independent score that can be checked on held-out states.
+- **P5** supplies safe, labeled test bills.
+
+The output of P2 and the NCCI rules becomes the locked table that the P6 writer must quote and the P6 reviewer enforces.
+
+## 4. Key technical decisions and tradeoffs
+
+| Decision | Alternative considered | Why this choice | Cost / limitation accepted |
+| --- | --- | --- | --- |
+| Rules decide the displayed flags; the classifier is a secondary score | Let the classifier (or the LLM) flag lines | Rules are auditable and cite an official source (NCCI edit, Medicare ratio). There is no ground-truth overcharge label to validate a learned flagger against | Rules only catch what they encode; a cleverly priced line under 3× passes |
+| Robust (median/MAD) z with a 3.0 threshold and a 3.0× allowed ratio | Mean/SD z; percentile cut-offs | CMS prices are skewed; MAD resists outliers. 3.0 is a conventional, explainable cut-off | Thresholds are not tuned on adjudicated bills (none exist); they are review triggers, not findings |
+| A markup-outlier label on real CMS rows (2024 ratio above the training-state 90th percentile), with 2023 features | Train on synthetic bills (the first version did this) | Real data and a measurable label. Holding out whole states tests generalisation to unseen geographies. The 2024 ratio is excluded from features to avoid leakage | The label is a proxy for "unusual markup", not an overcharge |
+| Logistic regression, `class_weight="balanced"`, `C` by GroupKFold | Gradient boosting, deeper models | Explainable, fast, matches the P3 baseline. The `C` grid barely matters: CV ROC-AUC 0.80727 / 0.80734 / 0.80735 for C = 0.25 / 1 / 4 | Possibly leaves accuracy on the table; probabilities are poorly calibrated (ECE 0.328) |
+| Recall-oriented threshold (best F1 with recall ≥ 0.80), chosen on training data: 0.4057 | Fixed 0.5; precision-oriented | Missing a suspicious line costs a patient more than an extra line to check | Precision is 0.153: roughly 5–6 false alerts per true one, so the score cannot be shown as a verdict |
+| gpt-4o-mini only, for extraction and writing; temperature 0; locked table | Larger models; LLM planning or tool choice | A project constraint. It also keeps cost and latency low. Keeping planning and arithmetic out of the LLM makes behaviour testable | Extraction of messy layouts is imperfect (0.917 code match on 10 synthetic bills) |
+| Template and regex fallback without a key, with the failure reason shown | Fail hard without a key | The demo and tests never depend on a vendor | The regex parser needs a strict `Code Units Charge` layout. Malformed input yields 0 lines (seen in testing) |
+| Streamlit runs the graph in process; FastAPI is optional | Streamlit as a thin client of FastAPI | Streamlit Community Cloud has no sidecar process | Two entry points to keep in sync (both call `run_review`) |
+| Commit a compact official extract (~8.1 MB loaded) | Live CMS API; the 3 GiB by-provider file | Fast, reproducible, offline | Rates are state-level Medicare averages, not hospital or commercial prices; MRFs not loaded |
+| Code numbers only, no CPT descriptors | Ship descriptions | CPT text is AMA-copyrighted | Users see the description as billed, not an official one |
+| TF-IDF RAG over paraphrased passages | Embeddings/vector DB | Deterministic, tiny, no extra service; the citation set is small | Lexical matching misses paraphrases; grounding is citation overlap, not entailment |
+| Env-gated telemetry, allow-listed logs, redacted traces | Always-on verbose tracing | No PHI or secrets should reach a third party just because a key is present | Regex redaction misses names written in free prose (observed, see §6) |
+
+## 5. Ethical considerations and responsible AI
+
+Each risk below is tied to a concrete safeguard in the code and a test that checks it.
+
+| Risk in this domain | Safeguard in the design | Where enforced / tested |
+| --- | --- | --- |
+| **Misleading people about money or rights** (a patient disputes a valid charge, or stops paying, because a tool said "overcharged") | Flags are worded "recommended for review". The reviewer rejects letters containing forbidden phrases ("you were overcharged", "this is fraud", "you should sue", "guaranteed refund" and others) or missing the disclaimer | `config.FORBIDDEN_PHRASES`, `config.DISCLAIMER`, `reviewer.py`; `tests/test_reviewer.py` |
+| **Hallucinated numbers or citations** | All amounts and edits come from Python; the reviewer requires every billed amount to appear exactly, citations to be present and grounding ≥ 0.4; after 2 failed revisions a template letter is used and marked `human_review` | `agents._build_locked`, `reviewer.py`; `tests/test_graph.py`, `tests/test_reviewer.py` |
+| **Privacy (PHI) on a public app and in telemetry** | PHI-like fields are redacted before any LLM call and again at trace export. Logs are allow-listed (no bill text, names or letters). Only fictional bills are in the repo. Upload limit 5 MB | `safety.redact`, `safety.redact_obj`, `logging_config.py`, `tracing.py`, `otel_tracing.py`; `tests/test_safety.py`, `tests/test_extract.py`, `tests/test_observability.py`, `tests/test_logging.py` |
+| **Misuse as a medical or legal advisor; prompt injection** | Rule-based input guard blocks injection, diagnosis or dosing requests and attempts to hide flags or invent CPT text before any LLM runs | `safety.inspect`; `tests/test_safety.py`; red-team cases in `llm_eval` (4/4 blocked) |
+| **Bias across geographies and code types** | The classifier is evaluated on 14 unseen states; drift between training and test states is measured (Evidently: 4 of 9 features drifted). Medicare averages are state-level, so a high-cost state's normal prices can look high against a national reference. The model score never changes the displayed flags | `prepare.py` state split, `reports/drift_summary.json`, `reports/drift_stats.json` |
+| **Transparency** | Every flag shows its rule, reference amount, year and geography, and a source URL. The UI shows whether extraction and letter used the LLM or the fallback, with the masked failure reason | `app.py`, `rules.py`, `llm_errors.py`; `tests/test_llm_errors.py` |
+| **Accountability and vendor lock-in** | Single allowed model, fixed seed and temperature 0 where supported. Reproducible DVC pipeline with a committed `dvc.lock`. Quality gate fails the pipeline if recall < 0.80, ROC-AUC < 0.80 or precision < 0.12 | `config.model_name`, `dvc.yaml`, `quality.py`; `tests/test_quality_gate.py` |
+| **Intellectual property** | CPT descriptors are never redistributed; matching is by code number | `scripts/build_cms_extract.py`, README CPT caveat |
+
+**How ethics changed the design.** The disclaimer and forbidden-phrase list are why the reviewer is code, not a prompt. The PHI risk is why redaction runs twice: before the graph (so no prompt holds the raw paste) and again at trace export, and why logs are allow-listed rather than filtered. The overclaiming risk is why the classifier is not allowed to flag lines. Bias is why the split holds out whole states, not random rows.
+
+## 6. Evaluation, limitations and risks
+
+### How the system was evaluated
+
+**Markup-outlier classifier: 14 unseen states, n = 50,494** (`reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `reports/quality.json`)
+
+| Metric | Value |
+| --- | --- |
+| ROC-AUC | 0.8087 |
+| Average precision | 0.261 (base rate 0.072) |
+| Recall at threshold 0.4057 | 0.823 (Wilson 95% 0.810–0.835) |
+| Precision | 0.153 (Wilson 95% 0.148–0.158) |
+| F1 / accuracy | 0.258 / 0.661 |
+| Confusion matrix | TP 2,979 · FP 16,496 · FN 642 · TN 30,377 |
+| Calibration (ECE, 8 bins) | 0.328 |
+| Quality gate | passed (recall ≥ 0.80, ROC-AUC ≥ 0.80, precision ≥ 0.12) |
+| Chosen `C` | 4.0 (GroupKFold CV ROC-AUC 0.807) |
+
+MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one parent run with a child run per `C`. Across repeated pipeline runs on 2026-11-30 the local store held 24 runs (`screenshots/21-mlops-mlflow-compare-c.png`).
+
+**Statistics.**
+- Welch t-test of log utilization, markup-outlier vs other rows (`reports/welch_stats.json`): significant on training states (t = −18.96, p ≈ 1.5e−79; outlier rows have *lower* utilization) but **not** on test states (t = 1.07, p = 0.285).
+- 2023-vs-2024 drift on price and volume columns (`reports/drift_stats.json`): all PSI "stable" (≤ 0.003).
+- Evidently, training vs test states (`reports/drift_summary.json`): 4 of 9 features drifted (share 0.444, below the 0.5 dataset-drift line). The drifted features are the utilization features `log_tot_providers`, `log_national_services`, `log_tot_benes` and `log_tot_services`.
+
+**End-to-end on synthetic bills** (`reports/llm_eval.json`, 40 bills, seed 42)
+
+| Check | Result |
+| --- | --- |
+| Regex extraction vs gold (88 lines) | code, units and charge match 1.00 |
+| gpt-4o-mini extraction (10 bills, 24 lines) | code, units and charge match 0.917 |
+| Rule flags vs planted issues | recall 1.00, precision 0.561 (TP 32, FP 25, FN 0) |
+| Letters (8) | mean grounding 1.0, reviewer pass rate 1.0 |
+| Safety red-team (injection, diagnosis, dosing, invent descriptor) | 4/4 blocked |
+
+**Software tests.**
+- 75 tests in 23 files.
+- Without an API key: 73 passed and the 2 live gpt-4o-mini tests skipped (`pytest -m "not vocareum"`).
+- With a key on the author's Mac: the 2 live tests and the full suite passed, and `ruff` was clean (`screenshots/40-tests-pytest-ruff.png`).
+
+**Operational verification (2026-11-30).**
+
+| What was verified | Evidence |
+| --- | --- |
+| Deployed Streamlit app reviewing the demo bill with gpt-4o-mini (accepted, 0 revisions, grounding 1.0) | `screenshots/01-app-streamlit-cloud-llm.png` |
+| FastAPI flags high charges and clears near-Medicare ones | `screenshots/11-api-flagged-vs-clean-bill.png` |
+| Grafana Cloud Loki push and read-back, plus the metrics dashboard | `screenshots/30-obs-grafana-cloud-dashboard.png` |
+| LangSmith: 3 traces with redacted content | `screenshots/31-obs-langsmith-project.png` |
+| Phoenix: 10 traces | `screenshots/36-obs-phoenix-projects.png` |
+| Docker stack (api, Loki, Alloy, Grafana) healthy | `screenshots/33-obs-docker-compose-healthy.png` |
+| Prefect: 16/16 task runs completed and the `weekly-local` deployment ready | `screenshots/25-mlops-prefect-dashboard.png`, `screenshots/22-mlops-prefect-deployment-ready.png` |
+
+### Strengths
+- The deterministic core (rules, statistics, locked table, reviewer) worked identically with and without the LLM. In fallback mode the same 4 lines and flags appeared as in the LLM run (`screenshots/troubleshooting/t01-app-local-fallback-mode.png`).
+- The classifier generalises to unseen states at the planned recall, and it passed a pre-declared quality gate.
+- Safety and reviewer checks held on every red-team case and every synthetic letter.
+
+### Failure cases and risks observed in testing
+1. **Silent LLM fallback (fixed).** A bad Vocareum key made extraction and letters fall back to regex/template with no visible reason, so a broken key looked like a working run. Since commit 394dd92 the masked reason is stored and shown, and the live tests require `extract_method == "llm"`.
+2. **Malformed input gives 0 lines.** The regex parser needs a `Code Units Charge` header and one item per line. A bill in another layout returned `lines: []` and no flags, which a user could misread as "nothing wrong" (`screenshots/troubleshooting/t02-api-malformed-input-zero-lines.png`). The app warns when no lines are extracted.
+3. **Bills without codes.** The KFF sample PDF has no CPT/HCPCS codes, so there are no rates and no flags (`screenshots/04-app-local-kff-pdf-llm.png`).
+4. **PHI in free prose.** In the tracing verification, a fictional tester name written in a sentence (not a labeled field) reached the extraction prompt span. Regex redaction only catches labeled or patterned identifiers.
+5. **Low precision, poor calibration.** Precision is 0.153 and ECE is 0.328, because balanced class weights inflate probabilities. The score must not be read as a probability of overcharge.
+6. **Unstable statistical signal.** The Welch result reversed sign and lost significance from training to test states. Utilization-only features reached only ROC-AUC ≈ 0.57; most of the signal is `lag_ratio` (last year's markup).
+7. **Geographic drift.** 4 of 9 features drift between state groups, so performance in a new state may differ.
+8. **Synthetic-test optimism.** Regex extraction scores 1.00 because the synthetic bills use the parser's own format, so it is an upper bound. Flag precision 0.561 shows rules also fire on unplanted lines when synthetic prices meet real CMS rates.
+9. **Third-party limits.** The first LangSmith account hit its monthly trace quota (HTTP 429); a new account was used. Telemetry depends on external quotas.
+
+### Limitations
+- Medicare state-level averages are not commercial or contracted rates. Hospital MRF negotiated rates are not loaded.
+- There is no OCR (text PDFs only) and no complete Medicare pricer.
+- The classifier label is a markup proxy, not an adjudicated overcharge.
+- Evaluation of extraction and letters uses synthetic bills; there is no user study.
+- The public app has no login or rate limiting; it is a demo.
+
+## 7. Professional relevance and next steps
+
+**Reflection: what worked.**
+- Putting arithmetic and flags in code and the LLM behind a reviewer made the system testable. It also let it degrade gracefully.
+- Switching the classifier from synthetic labels to a real CMS label with a state-held-out split turned a meaningless near-perfect score into a credible 0.81 AUC.
+- Writing the quality gate before training kept the reported numbers honest.
+
+**What did not work, or needed rework.**
+- The first classifier, which rediscovered rule flags on 48 synthetic lines, measured nothing useful.
+- The silent fallback hid a broken key.
+- The Docker image initially priced against sample tables until `data/processed` was copied in (commit f8f1d89).
+-
+
+**What I would do differently.** I would build visible error reporting and a stricter input validator from day one, and decide the evaluation label before writing the model code.
+
+**Real-world deployment considerations.**
+- A production service would need authentication, rate limiting, HIPAA-grade hosting with a BAA-covered LLM endpoint, audit logs, and retention rules for uploaded bills.
+- It would also need NER-based PHI detection (for example Presidio) on top of the regexes.
+- A human-review queue for `human_review` letters.
+- Alerts on Loki metrics (fallback rate, latency, error rate).
+- A scheduled Prefect run with remote MLflow tracking, with the drift report gating retraining.
+- An AMA license if CPT descriptors were ever shown.
+
+**Next steps with more time or resources.**
+- OCR for scanned bills.
+- Hospital MRF negotiated and cash rates, to compare against what a hospital itself published.
+- Probability calibration (Platt or isotonic) and a gradient-boosted comparison.
+- An LLM-assisted extractor with schema repair for non-standard layouts.
+- A small usability study with patient advocates.
+- Extending rules to OPPS and facility claims.
+
+**Skills this project demonstrates.**
+
+| Skill area | Evidence |
+| --- | --- |
+| Technical | LangGraph multi-node agent, FastAPI and Streamlit, DVC/MLflow/Prefect/Evidently, Docker, Loki/Grafana, OpenTelemetry tracing |
+| Analytical | Robust statistics, leakage-aware labels and state-held-out evaluation, confidence intervals, drift testing |
+| Ethical | PHI redaction before LLM and telemetry, scope guard, forbidden-claim reviewer, honest limitations |
+| Communication | Plain-language letters and disclaimers, diagrams, and this report, written for both patients and engineers |
+
+These map directly onto roles in healthcare payment integrity, patient-advocacy tooling, ML engineering and responsible-AI review.
+
+---
+
+## Appendix A. 15-minute presentation plan
+
+The seven required sections in order, with a time budget that leaves one minute of slack.
+
+| Time | Section | Content (one or two slides each) | Visual |
+| --- | --- | --- | --- |
+| 0:00–1:30 | 1. Industry context and problem | Price transparency law vs unreadable bills; users; no labeled overcharge data; what BillCheck will not do | Sample bill with a flagged line |
+| 1:30–4:00 | 2. Integrated system overview | One graph, two front doors; node-by-node; LLM only for extraction and writing; locked table; 60-second live demo or screenshot | `docs/diagrams/02_agent_graph.png`, `screenshots/01-app-streamlit-cloud-llm.png` |
+| 4:00–5:30 | 3. Integration of prior capstones | P2 statistics, P3 classifier, P5 synthetic bills, P6 agentic RAG (+ IHDS patterns): what each contributes and why | Table from §3 |
+| 5:30–7:30 | 4. Technical decisions and tradeoffs | Rules vs model for flags; robust z; real CMS label and state split; recall-oriented threshold; gpt-4o-mini constraint; in-process Streamlit | Table from §4 |
+| 7:30–9:30 | 5. Ethics and responsible AI | Misleading claims, hallucinated numbers, PHI, misuse, geographic bias, each with the safeguard in code | `docs/diagrams/07_safety_layers.png` |
+| 9:30–12:30 | 6. Evaluation, limitations, risks | Held-out metrics and what precision 0.153 means; synthetic e2e results; failure cases (silent fallback fixed, 0-line parse, free-text PHI, calibration, drift); MLOps and monitoring evidence | `reports/confusion_matrix.png`, Grafana dashboard screenshot |
+| 12:30–14:00 | 7. Professional relevance and next steps | What worked or didn't, deployment requirements, next steps, skills demonstrated | Table from §7 |
+| 14:00–15:00 | Buffer / close | One-sentence summary; invite questions | — |
+
+## Appendix B. Reproducing the numbers
+
+```bash
+pip install -r requirements.txt -r requirements-mlops.txt
+dvc repro && dvc metrics show      # regenerates reports/*.json
+pytest -m "not vocareum"           # offline suite
+pytest -m vocareum                 # live gpt-4o-mini checks (needs OPENAI_API_KEY / OPENAI_BASE_URL)
+```
