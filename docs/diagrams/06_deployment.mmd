@@ -12,6 +12,11 @@ flowchart TB
     FA["uvicorn billcheck.api:app — GET /health and POST /analyze, X-Request-ID JSON logs"]
   end
 
+  subgraph mcpdoor["Optional local MCP server — built, verified on the Linux build box 2026-12-01"]
+    MCPS["python -m billcheck.mcp_server: stdio for Claude Desktop / Cursor, or --transport streamable-http on 127.0.0.1:8765/mcp, no auth"]
+    MCPR["requirements-mcp.txt adds mcp 1.30.0, not in the Cloud set; logs route=mcp to stderr and Loki"]
+  end
+
   subgraph compose["Local compose monitoring — built, verified on macOS Docker Desktop 2026-11-30"]
     CAPI["api image billcheck:local on 127.0.0.1:8000"]
     ALLOY["Alloy v1.22.0 on 127.0.0.1:12345 tails JSONL logs"]
@@ -38,7 +43,8 @@ flowchart TB
   end
 
   cloud ~~~ localapi
-  localapi ~~~ compose
+  localapi ~~~ mcpdoor
+  mcpdoor ~~~ compose
   compose ~~~ gated
   gated ~~~ prefect
   prefect ~~~ notbuilt

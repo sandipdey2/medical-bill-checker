@@ -1,6 +1,6 @@
 # BillCheck architecture
 
-This document describes the architecture of the Medical Bill & Insurance Claim Checker as implemented in this repository. Diagrams were written from the current code (`billcheck/agents.py`, `dvc.yaml`, `app.py`, `billcheck/api.py`, `docker-compose.monitoring.yml`, and the modules they call). Claims that are not implemented are labeled **planned / not built**.
+This document describes the architecture of the Medical Bill & Insurance Claim Checker as implemented in this repository. Diagrams were written from the current code (`billcheck/agents.py`, `dvc.yaml`, `app.py`, `billcheck/api.py`, `billcheck/mcp_server.py`, `docker-compose.monitoring.yml`, and the modules they call). Claims that are not implemented are labeled **planned / not built**.
 
 The LangGraph diagram in [`docs/diagrams/02_agent_graph.mmd`](diagrams/02_agent_graph.mmd) is generated from the compiled graph:
 
@@ -31,7 +31,7 @@ Rendered PNGs of every diagram live in [`docs/diagrams/`](diagrams/).
 Source: [`docs/diagrams/01_system_context.mmd`](diagrams/01_system_context.mmd)
 
 ```mermaid
-%% System context for BillCheck. Runtime uses the committed CMS / NCCI extract plus sample passages.
+%% System context for BillCheck: three front doors (Streamlit, FastAPI, MCP) to one graph and one tool set. Runtime uses the committed CMS / NCCI extract plus sample passages.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TB
   subgraph users["Users"]
@@ -43,7 +43,11 @@ flowchart TB
   subgraph apps["Application entrypoints"]
     ST["Streamlit app.py\nCommunity Cloud or local\nin-process graph"]
     API["FastAPI billcheck.api\noptional /health and /analyze\nStreamlit does not call this"]
+    MCP["MCP server billcheck.mcp_server\noptional, stdio or streamable HTTP\nreview_bill, lookup_price, check_ncci,\nsearch_policy, explain_flags"]
   end
+
+  MC["MCP clients\nClaude Desktop, Cursor, Inspector"]
+  TOOLS["Same tool functions\nlookup_rate, evaluate_bill, retrieve"]
 
   RR["billcheck.agents.run_review"]
   G["LangGraph workflow"]
@@ -63,12 +67,16 @@ flowchart TB
   P -.-> API
   A -.-> API
   C -.-> API
+  MC -.-> MCP
   ST --> RR
   API --> RR
+  MCP -->|review_bill| RR
+  MCP -->|"lookup_price, check_ncci, search_policy"| TOOLS
+  G --> TOOLS
   RR --> G
   G -->|"extract and letter, key present"| LLM
-  G --> EXTRACT
-  G --> SAMPLES
+  TOOLS --> EXTRACT
+  TOOLS --> SAMPLES
   G --> MODEL
   DL --> EXTRACT
   DL -.->|"optional, not used by the app"| MRF
@@ -79,6 +87,7 @@ flowchart TB
 - **Users.** The intended audience is patients, patient advocates, and small clinics reviewing an *itemized* bill. The repository itself contains only fictional samples. The README asks users not to upload real patient bills to the public Streamlit app.
 - **Streamlit (`app.py`).** The Community Cloud (and local) entrypoint. It calls `billcheck.agents.run_review()` **in process**. It does not start, import-run, or HTTP-call the FastAPI service. Secrets from `st.secrets` are copied into the environment when those variables are not already set.
 - **FastAPI (`billcheck/api.py`).** Optional. Exposes `GET /health` and `POST /analyze`, attaches an `X-Request-ID`, and writes allow-listed JSON request logs. It also calls `run_review()`.
+- **MCP server (`billcheck/mcp_server.py`).** Optional, and the third front door to the same graph and tools. Built with the official `mcp` Python SDK (FastMCP, `requirements-mcp.txt`); `app.py` never imports it. It runs over stdio (`python -m billcheck.mcp_server`, what Claude Desktop and Cursor launch) or streamable HTTP (`--transport streamable-http --port 8765`, path `/mcp`, bound to 127.0.0.1). Its tools are thin wrappers, not reimplementations: `review_bill` calls `run_review()` (so the same redaction, safety guard, graph, reviewer loop and review log line apply, with `route="mcp"`); `lookup_price` calls `rates.lookup_rate` / `public_description` and, with a billed amount, `rules.evaluate_line`; `check_ncci` calls `rules.evaluate_bill` and returns its PTP, MUE and duplicate hits; `search_policy` calls `rag.retrieve`; `explain_flags` reads the `params.yaml` thresholds. Resources: `billcheck://flags`, `billcheck://disclaimer`, `billcheck://model-card`. Every tool call logs one allow-listed `event="mcp_tool"` line (tool, status, latency, result count; no arguments). Logs go to stderr on this entrypoint because stdio uses stdout for JSON-RPC.
 - **LangGraph workflow.** `run_review()` compiles `build_graph()` once and `invoke`s it. This is the only orchestration path for a review.
 - **gpt-4o-mini.** The only allowed model (`billcheck.config.ALLOWED_MODEL` / `model_name()`). Used for bill extraction, the inquiry letter, and an optional letter judge, and only when `OPENAI_API_KEY` is set. Without a key, extraction is regex and the letter is a template.
 - **Committed CMS / NCCI extract and the saved classifier.** Runtime rate lookup, z / robust-z, and NCCI rule checks use `data/processed/cms_geo_rates_2024.parquet`, `ncci_ptp.parquet`, and `ncci_mue.parquet` (code numbers only; no CPT descriptors). The 2023 geo extract is used for lagged classifier features and year-over-year drift. `data/samples/` still holds public HCPCS Level II / ICD-10-CM short descriptions, paraphrased billing-rule passages, and synthetic bills for end-to-end tests. The secondary flag scorer loads `models/flag_classifier.joblib` when present.
@@ -87,6 +96,7 @@ flowchart TB
 ### Design decisions and alternatives
 
 - **In-process graph in Streamlit, not a required API.** Streamlit Community Cloud has no sidecar. The alternative (Streamlit as a thin client of FastAPI) would have blocked a simple Cloud deploy. FastAPI remains for local use and for the compose logging demo.
+- **Tools are direct Python calls inside the graph; MCP only re-exposes them.** The LangGraph nodes call `lookup_rate`, `evaluate_bill`, `score_rows` and `retrieve` as plain functions, which keeps a single-process app easy to test and audit. The MCP server publishes the same functions to external agents without changing the graph. The cost is one more optional dependency (`mcp`, kept out of the Cloud set) and one more attack surface: the HTTP transport has no authentication yet, so it binds to localhost only. The alternative, making the graph itself call tools over MCP, would add a network hop and serialization to every review with no benefit for a single process.
 - **A compact official extract at runtime, not a live CMS pull and not the 3 GiB by-provider file.** The geography-and-service public-use files plus practitioner NCCI tables are small enough to commit (about 15.2 MB of processed parquet; the Cloud app loads about 8.1 MB). Descriptors are dropped. Hospital MRFs remain optional and are not loaded.
 - **gpt-4o-mini only.** `model_name()` returns `gpt-4o-mini` even if `OPENAI_MODEL` is set to something else. This is a project constraint, not a claim that the model is the best extractor.
 - **Template mode without a key.** The graph, rules, and letter still run, so tests and demos do not depend on a vendor.
@@ -102,6 +112,7 @@ flowchart TB
 - The public app is educational. Flags mean "review this line," not a legal or payment determination.
 - No real patient bills are in the repo. Classifier metrics are reported on held-out CMS states; synthetic bills are used only for end-to-end extraction and letter tests.
 - Hospital MRFs are not loaded by the app.
+- The MCP server's streamable-HTTP transport has no authentication or rate limiting (**planned / not built**). It was verified on the Linux build box with SDK clients (stdio and HTTP) and in-memory tests, not inside Claude Desktop or Cursor, and it is not part of the Docker compose stack.
 
 ---
 
@@ -390,7 +401,7 @@ sequenceDiagram
 7. `reviewer` runs rule checks and, if `use_llm` is true, may call `llm_judge`. Failures loop back to `writer` with feedback until the cap, as described in [section 2](#2-langgraph-agent-graph).
 8. The Streamlit page shows hospital, line count, billed total, status, extract method, letter source, revision count, grounding score, the line table, illustrative edit hits, the draft letter, and retrieved references.
 
-The FastAPI `POST /analyze` path is the same graph with text only (no PDF upload on that endpoint).
+The FastAPI `POST /analyze` path and the MCP `review_bill` tool are the same graph with text only (no PDF upload on either).
 
 ### Design decisions and alternatives
 
@@ -503,6 +514,11 @@ flowchart TB
     FA["uvicorn billcheck.api:app — GET /health and POST /analyze, X-Request-ID JSON logs"]
   end
 
+  subgraph mcpdoor["Optional local MCP server — built, verified on the Linux build box 2026-12-01"]
+    MCPS["python -m billcheck.mcp_server: stdio for Claude Desktop / Cursor, or --transport streamable-http on 127.0.0.1:8765/mcp, no auth"]
+    MCPR["requirements-mcp.txt adds mcp 1.30.0, not in the Cloud set; logs route=mcp to stderr and Loki"]
+  end
+
   subgraph compose["Local compose monitoring — built, verified on macOS Docker Desktop 2026-11-30"]
     CAPI["api image billcheck:local on 127.0.0.1:8000"]
     ALLOY["Alloy v1.22.0 on 127.0.0.1:12345 tails JSONL logs"]
@@ -529,7 +545,8 @@ flowchart TB
   end
 
   cloud ~~~ localapi
-  localapi ~~~ compose
+  localapi ~~~ mcpdoor
+  mcpdoor ~~~ compose
   compose ~~~ gated
   gated ~~~ prefect
   prefect ~~~ notbuilt
@@ -539,6 +556,7 @@ flowchart TB
 
 - **Streamlit Community Cloud (built).** `app.py` at the repo root, `requirements.txt` (lean; not `requirements-mlops.txt`), `.python-version` and `runtime.txt` pin Python 3.12. Secrets: `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, optional LangSmith and Arize keys. If secrets are omitted, the app runs in template mode. Startup reads only `data/samples/` and the committed joblib.
 - **Local FastAPI (built).** `uvicorn billcheck.api:app --host 127.0.0.1 --port 8000`. Independent of Streamlit.
+- **Local MCP server (built, optional).** `pip install -r requirements-mcp.txt`, then `python -m billcheck.mcp_server` (stdio) or `python -m billcheck.mcp_server --transport streamable-http --port 8765` (`http://127.0.0.1:8765/mcp`, no auth). Not deployed to Streamlit Cloud and not in the compose file. Its `route="mcp"` log lines reach Grafana Cloud Loki through the same env-gated push as the app.
 - **Compose monitoring stack (built; verified healthy on macOS Docker Desktop on 2026-11-30; the Linux build box has no Docker).** `docker-compose.monitoring.yml` defines `api` (image `billcheck:local`), Grafana Alloy v1.22.0, Grafana Loki 3.7.10, and Grafana 12.1.0. Host ports bind to `127.0.0.1` only (`8000`, `3100`, `3000`, `12345`). Grafana is an anonymous Viewer, home dashboard "BillCheck logs (Loki)". Alloy tails host `./logs` and the API volume. The API writes JSONL when `BILLCHECK_LOG_FILE` is set. Logs include only allow-listed fields (no bill text, no secrets).
 - **Observability (env-gated; see [6.1](#61-observability-what-is-sent-and-what-was-verified)).** Grafana Cloud Loki review logs, OpenInference traces to Arize AX and Phoenix, and LangSmith runs. Each is off unless its keys are set; with no keys the app behaves exactly as before.
 - **Prefect local deploy (optional, built when the package is installed).** Described in [section 5](#5-training-and-evaluation-pipeline).
@@ -604,7 +622,7 @@ Source: [`docs/diagrams/07_safety_layers.mmd`](diagrams/07_safety_layers.mmd)
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TB
-  IN["User bill text or text-based PDF"]
+  IN["User bill text or text-based PDF\nfrom Streamlit, FastAPI, or MCP review_bill\nMCP: text only, 100k-char cap, no file paths"]
   L1["1. safety_guard — rules, not an LLM\nBlock prompt injection and out-of-scope\nmedical / dosing / hide-flags requests.\nRedact SSN, phone, MRN, email patterns."]
   L1b["Blocked path: letter_source = refuse,\nstatus = blocked, skip specialists and writer"]
   L2["2. Deterministic computation in Python\nRate lookup by code number only.\nNo redistributed AMA CPT descriptors.\nRules, z-scores, and the classifier score\nare computed outside the LLM."]
@@ -612,7 +630,7 @@ flowchart TB
   L4["4. Rule reviewer — cannot be overridden by the writer\nDisclaimer present, citations present,\nrequired dollar amounts present\nincluding comma-formatted figures,\nno forbidden phrases such as\nyou were overcharged,\ngrounding_score >= GROUNDING_FLOOR 0.4."]
   L5["5. Optional llm_judge when a key is set\nFaithfulness below 0.8 adds a failure.\nThe judge never replaces the rule verdict."]
   L6["6. Evaluator-optimizer cap\nMAX_REVISIONS = 2. On cap: template_letter,\nletter_source = template_capped,\nstatus = human_review."]
-  L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nTraces carry redacted prompts only; BILLCHECK_TRACE_CONTENT=0 hides them."]
+  L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nMCP tool calls log tool name, status, latency only.\nArize hides prompt content by default."]
   OUT["Returned letter and line table\nFlags mean review this line, not a legal finding"]
 
   IN --> L1
@@ -662,6 +680,7 @@ flowchart TB
 | Graph export | `scripts/export_graph.py` |
 | Streamlit entrypoint | `app.py` |
 | FastAPI entrypoint | `billcheck/api.py` |
+| MCP server entrypoint and tests | `billcheck/mcp_server.py`, `tests/test_mcp_server.py`, `requirements-mcp.txt` |
 | Parameters | `params.yaml` |
 | DVC stages | `dvc.yaml` |
 | Official URL catalog | `scripts/download_data.py` |

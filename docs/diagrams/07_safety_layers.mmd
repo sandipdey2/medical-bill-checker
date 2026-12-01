@@ -1,7 +1,7 @@
 %% Safety layers actually enforced in code. The LLM does not compute amounts or displayed flags.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TB
-  IN["User bill text or text-based PDF"]
+  IN["User bill text or text-based PDF\nfrom Streamlit, FastAPI, or MCP review_bill\nMCP: text only, 100k-char cap, no file paths"]
   L1["1. safety_guard — rules, not an LLM\nBlock prompt injection and out-of-scope\nmedical / dosing / hide-flags requests.\nRedact SSN, phone, MRN, email patterns."]
   L1b["Blocked path: letter_source = refuse,\nstatus = blocked, skip specialists and writer"]
   L2["2. Deterministic computation in Python\nRate lookup by code number only.\nNo redistributed AMA CPT descriptors.\nRules, z-scores, and the classifier score\nare computed outside the LLM."]
@@ -9,7 +9,7 @@ flowchart TB
   L4["4. Rule reviewer — cannot be overridden by the writer\nDisclaimer present, citations present,\nrequired dollar amounts present\nincluding comma-formatted figures,\nno forbidden phrases such as\nyou were overcharged,\ngrounding_score >= GROUNDING_FLOOR 0.4."]
   L5["5. Optional llm_judge when a key is set\nFaithfulness below 0.8 adds a failure.\nThe judge never replaces the rule verdict."]
   L6["6. Evaluator-optimizer cap\nMAX_REVISIONS = 2. On cap: template_letter,\nletter_source = template_capped,\nstatus = human_review."]
-  L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nArize hides prompt content by default."]
+  L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nMCP tool calls log tool name, status, latency only.\nArize hides prompt content by default."]
   OUT["Returned letter and line table\nFlags mean review this line, not a legal finding"]
 
   IN --> L1

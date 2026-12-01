@@ -1,0 +1,7 @@
+# Optional MCP server (python -m billcheck.mcp_server). NOT needed on Streamlit Community Cloud,
+# and app.py never imports it. Kept out of requirements.txt so the live Cloud build is unchanged.
+# mcp 1.x keeps the FastMCP API (mcp 2.x renamed it to MCPServer). Resolves cleanly with
+# requirements.txt on Python 3.12 (adds mcp, sse-starlette, pydantic-settings, httpx-sse, pyjwt, cryptography).
+#   pip install -r requirements-mcp.txt
+-r requirements.txt
+mcp==1.30.0

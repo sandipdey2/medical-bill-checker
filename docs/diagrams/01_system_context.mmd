@@ -1,4 +1,4 @@
-%% System context for BillCheck. Runtime uses the committed CMS / NCCI extract plus sample passages.
+%% System context for BillCheck: three front doors (Streamlit, FastAPI, MCP) to one graph and one tool set. Runtime uses the committed CMS / NCCI extract plus sample passages.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TB
   subgraph users["Users"]
@@ -10,7 +10,11 @@ flowchart TB
   subgraph apps["Application entrypoints"]
     ST["Streamlit app.py\nCommunity Cloud or local\nin-process graph"]
     API["FastAPI billcheck.api\noptional /health and /analyze\nStreamlit does not call this"]
+    MCP["MCP server billcheck.mcp_server\noptional, stdio or streamable HTTP\nreview_bill, lookup_price, check_ncci,\nsearch_policy, explain_flags"]
   end
+
+  MC["MCP clients\nClaude Desktop, Cursor, Inspector"]
+  TOOLS["Same tool functions\nlookup_rate, evaluate_bill, retrieve"]
 
   RR["billcheck.agents.run_review"]
   G["LangGraph workflow"]
@@ -30,12 +34,16 @@ flowchart TB
   P -.-> API
   A -.-> API
   C -.-> API
+  MC -.-> MCP
   ST --> RR
   API --> RR
+  MCP -->|review_bill| RR
+  MCP -->|"lookup_price, check_ncci, search_policy"| TOOLS
+  G --> TOOLS
   RR --> G
   G -->|"extract and letter, key present"| LLM
-  G --> EXTRACT
-  G --> SAMPLES
+  TOOLS --> EXTRACT
+  TOOLS --> SAMPLES
   G --> MODEL
   DL --> EXTRACT
   DL -.->|"optional, not used by the app"| MRF

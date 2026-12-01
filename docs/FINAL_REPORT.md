@@ -35,7 +35,14 @@ This report follows the seven sections required for the final defense. Every num
 
 ## 2. Integrated AI system overview
 
-BillCheck is a LangGraph workflow (`billcheck/agents.py`, `build_graph()`). It is called in process by both the Streamlit app (`app.py`) and the FastAPI service (`billcheck/api.py`, `GET /health` and `POST /analyze`).
+BillCheck is a LangGraph workflow (`billcheck/agents.py`, `build_graph()`) with three front doors, all in process:
+- the Streamlit app (`app.py`), the public demo;
+- the FastAPI service (`billcheck/api.py`, `GET /health` and `POST /analyze`);
+- an MCP server (`billcheck/mcp_server.py`, official `mcp` Python SDK, FastMCP) for agent clients such as Claude Desktop and Cursor, over stdio or streamable HTTP.
+
+All three call the same `run_review()`. The MCP server also publishes the graph's own tool functions, without reimplementing them: `review_bill` (the full graph, with the same redaction and safety guard), `lookup_price` (`rates.lookup_rate`), `check_ncci` (`rules.evaluate_bill`), `search_policy` (`rag.retrieve`) and `explain_flags` (the `params.yaml` thresholds), plus flag, disclaimer and model-card resources. Every MCP call writes an allow-listed `route="mcp"` log line to Loki, never the bill text. Verified on 2026-12-01 with SDK clients over stdio and HTTP and with 9 offline tests (`tests/test_mcp_server.py`); not yet tried inside Claude Desktop or Cursor.
+
+![System context: three front doors](diagrams/01_system_context.png)
 
 ![Agent graph](diagrams/02_agent_graph.png)
 
@@ -112,7 +119,8 @@ The output of P2 and the NCCI rules becomes the locked table that the P6 writer 
 | Recall-oriented threshold (best F1 with recall ≥ 0.80), chosen on training data: 0.4057 | Fixed 0.5; precision-oriented | Missing a suspicious line costs a patient more than an extra line to check | Precision is 0.153: roughly 5–6 false alerts per true one, so the score cannot be shown as a verdict |
 | gpt-4o-mini only, for extraction and writing; temperature 0; locked table | Larger models; LLM planning or tool choice | A project constraint. It also keeps cost and latency low. Keeping planning and arithmetic out of the LLM makes behaviour testable | Extraction of messy layouts is imperfect (0.917 code match on 10 synthetic bills) |
 | Template and regex fallback without a key, with the failure reason shown | Fail hard without a key | The demo and tests never depend on a vendor | The regex parser needs a strict `Code Units Charge` layout. Malformed input yields 0 lines (seen in testing) |
-| Streamlit runs the graph in process; FastAPI is optional | Streamlit as a thin client of FastAPI | Streamlit Community Cloud has no sidecar process | Two entry points to keep in sync (both call `run_review`) |
+| Streamlit runs the graph in process; FastAPI is optional | Streamlit as a thin client of FastAPI | Streamlit Community Cloud has no sidecar process | Entry points to keep in sync (all call `run_review`) |
+| Tools are direct Python function calls inside the graph; an MCP server exposes the same functions to external clients | Make the graph call its own tools over MCP; no MCP at all | Direct calls keep one process simple to test and audit, with no network hop per review. MCP lets other agents (Claude Desktop, Cursor) reuse the exact pricing, NCCI and retrieval code and the full guarded review | One more optional dependency (`mcp`, kept out of the Cloud requirements) and its own auth surface: the HTTP transport has no authentication yet, so it binds to localhost only |
 | Commit a compact official extract (~8.1 MB loaded) | Live CMS API; the 3 GiB by-provider file | Fast, reproducible, offline | Rates are state-level Medicare averages, not hospital or commercial prices; MRFs not loaded |
 | Code numbers only, no CPT descriptors | Ship descriptions | CPT text is AMA-copyrighted | Users see the description as billed, not an official one |
 | TF-IDF RAG over paraphrased passages | Embeddings/vector DB | Deterministic, tiny, no extra service; the citation set is small | Lexical matching misses paraphrases; grounding is citation overlap, not entailment |
@@ -234,6 +242,7 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 - An AMA license if CPT descriptors were ever shown.
 
 **Next steps with more time or resources.**
+- Authentication on the MCP server's HTTP transport (OAuth or token verification, which the SDK supports), plus rate limiting, before exposing it beyond localhost.
 - OCR for scanned bills.
 - Hospital MRF negotiated and cash rates, to compare against what a hospital itself published.
 - Probability calibration (Platt or isotonic) and a gradient-boosted comparison.
@@ -245,7 +254,7 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 
 | Skill area | Evidence |
 | --- | --- |
-| Technical | LangGraph multi-node agent, FastAPI and Streamlit, DVC/MLflow/Prefect/Evidently, Docker, Loki/Grafana, OpenTelemetry tracing |
+| Technical | LangGraph multi-node agent, FastAPI, Streamlit and an MCP server, DVC/MLflow/Prefect/Evidently, Docker, Loki/Grafana, OpenTelemetry tracing |
 | Analytical | Robust statistics, leakage-aware labels and state-held-out evaluation, confidence intervals, drift testing |
 | Ethical | PHI redaction before LLM and telemetry, scope guard, forbidden-claim reviewer, honest limitations |
 | Communication | Plain-language letters and disclaimers, diagrams, and this report, written for both patients and engineers |
@@ -261,9 +270,9 @@ The seven required sections in order, with a time budget that leaves one minute 
 | Time | Section | Content (one or two slides each) | Visual |
 | --- | --- | --- | --- |
 | 0:00–1:30 | 1. Industry context and problem | Price transparency law vs unreadable bills; users; no labeled overcharge data; what BillCheck will not do | Sample bill with a flagged line |
-| 1:30–4:00 | 2. Integrated system overview | One graph, two front doors; node-by-node; LLM only for extraction and writing; locked table; 60-second live demo or screenshot | `docs/diagrams/02_agent_graph.png`, `screenshots/01-app-streamlit-cloud-llm.png` |
+| 1:30–4:00 | 2. Integrated system overview | One graph, three front doors (Streamlit, FastAPI, MCP); node-by-node; LLM only for extraction and writing; locked table; 60-second live demo or screenshot | `docs/diagrams/02_agent_graph.png`, `screenshots/01-app-streamlit-cloud-llm.png` |
 | 4:00–5:30 | 3. Integration of prior capstones | P2 statistics, P3 classifier, P5 synthetic bills, P6 agentic RAG (+ IHDS patterns): what each contributes and why | Table from §3 |
-| 5:30–7:30 | 4. Technical decisions and tradeoffs | Rules vs model for flags; robust z; real CMS label and state split; recall-oriented threshold; gpt-4o-mini constraint; in-process Streamlit | Table from §4 |
+| 5:30–7:30 | 4. Technical decisions and tradeoffs | Rules vs model for flags; robust z; real CMS label and state split; recall-oriented threshold; gpt-4o-mini constraint; in-process Streamlit; direct tool calls vs MCP | Table from §4 |
 | 7:30–9:30 | 5. Ethics and responsible AI | Misleading claims, hallucinated numbers, PHI, misuse, geographic bias, each with the safeguard in code | `docs/diagrams/07_safety_layers.png` |
 | 9:30–12:30 | 6. Evaluation, limitations, risks | Held-out metrics and what precision 0.153 means; synthetic e2e results; failure cases (silent fallback fixed, 0-line parse, free-text PHI, calibration, drift); MLOps and monitoring evidence | `reports/confusion_matrix.png`, Grafana dashboard screenshot |
 | 12:30–14:00 | 7. Professional relevance and next steps | What worked or didn't, deployment requirements, next steps, skills demonstrated | Table from §7 |

@@ -42,6 +42,8 @@ ALLOWED_FIELDS = (
     "tokens_total",
     "trace_id",
     "env",
+    "tool",
+    "n_results",
 )
 request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("billcheck_request_id", default="")
 _REQUEST_ID_OK = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -80,7 +82,10 @@ def configure() -> logging.Logger:
     log.propagate = False
     fmt = JsonFormatter()
     if os.environ.get("BILLCHECK_LOG_JSON", "1") != "0":
-        h = logging.StreamHandler(sys.stdout)
+        # The MCP stdio transport owns stdout for JSON-RPC, so billcheck.mcp_server sets
+        # BILLCHECK_LOG_STREAM=stderr. Everything else keeps the stdout default.
+        stream = sys.stderr if os.environ.get("BILLCHECK_LOG_STREAM", "").strip().lower() == "stderr" else sys.stdout
+        h = logging.StreamHandler(stream)
         h.setFormatter(fmt)
         log.addHandler(h)
     path = os.environ.get("BILLCHECK_LOG_FILE", "").strip()
@@ -105,6 +110,8 @@ def review_event(
     latency_ms: int | None = None,
     usage: dict | None = None,
     trace_id: str = "",
+    route: str = "run_review",
+    method: str = "inprocess",
 ) -> dict:
     """Allow-listed review summary. No bill text, line descriptions, letters, names or keys."""
     locked = (result or {}).get("locked") or {}
@@ -117,8 +124,8 @@ def review_event(
         "event": "review",
         "request_id": rid,
         "review_id": rid,
-        "method": "inprocess",
-        "route": "run_review",
+        "method": method,
+        "route": route,
         "status": (result or {}).get("status"),
         "blocked": bool((result or {}).get("blocked")),
         "revisions": int((result or {}).get("revisions") or 0),
@@ -157,25 +164,67 @@ def log_review(
     latency_ms: int | None = None,
     usage: dict | None = None,
     trace_id: str = "",
+    route: str = "run_review",
+    method: str = "inprocess",
 ) -> dict:
     """Write one allow-listed review event to stdout (and the log file) and push it to Loki if configured.
 
-    Used by Streamlit (via run_review) and FastAPI.
+    Used by Streamlit (via run_review), FastAPI, and the MCP server (route="mcp").
     """
     log = configure()
-    extra = review_event(result, use_llm=use_llm, request_id=request_id, latency_ms=latency_ms, usage=usage, trace_id=trace_id)
+    extra = review_event(
+        result, use_llm=use_llm, request_id=request_id, latency_ms=latency_ms, usage=usage, trace_id=trace_id,
+        route=route, method=method,
+    )
     log.info("review", extra=extra)
+    _push("review", extra)
+    return extra
+
+
+def _push(message: str, extra: dict) -> None:
     from . import loki_push
 
     event = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "level": "info",
         "logger": LOGGER_NAME,
-        "message": "review",
+        "message": message,
         **{k: v for k, v in extra.items() if k in ALLOWED_FIELDS},
     }
     try:
         loki_push.push(event)
     except Exception:
         pass
+
+
+def log_tool_call(
+    tool: str,
+    status: str,
+    latency_ms: int,
+    method: str = "mcp",
+    n_results: int | None = None,
+    exc_type: str = "",
+    request_id: str = "",
+) -> dict:
+    """One allow-listed event per MCP tool call (route="mcp"). Tool arguments and results are never logged."""
+    from .loki_push import environment
+
+    log = configure()
+    rid = request_id or request_id_var.get() or new_request_id()
+    extra: dict = {
+        "event": "mcp_tool",
+        "request_id": rid,
+        "route": "mcp",
+        "method": method,
+        "tool": str(tool),
+        "status": str(status),
+        "latency_ms": int(latency_ms),
+        "env": environment(),
+    }
+    if n_results is not None:
+        extra["n_results"] = int(n_results)
+    if exc_type:
+        extra["exc_type"] = str(exc_type)
+    log.info("mcp_tool", extra=extra)
+    _push("mcp_tool", extra)
     return extra

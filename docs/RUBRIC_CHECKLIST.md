@@ -19,9 +19,9 @@ Status key:
 
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
-| System explanation | Accurately explain the Project 7 system, how components interact, intended purpose | FINAL_REPORT §1 (purpose and scope), §2 (node table, data, MLOps); [ARCHITECTURE.md](ARCHITECTURE.md) §1–7; code `billcheck/agents.py` `build_graph()`; `tests/test_architecture_graph.py` checks that the documented nodes match the compiled graph; `screenshots/01-app-streamlit-cloud-llm.png`, `02-app-local-sample-bill-llm.png`, `03-app-local-line-review-letter-llm.png`, `10-api-analyze-json-fields.png`, `11-api-flagged-vs-clean-bill.png` | In repo |
+| System explanation | Accurately explain the Project 7 system, how components interact, intended purpose | FINAL_REPORT §1 (purpose and scope), §2 (three front doors: Streamlit, FastAPI and the MCP server `billcheck/mcp_server.py`; node table, data, MLOps); README "MCP server" (tools, run commands, client config); `tests/test_mcp_server.py` lists the MCP tools and calls each one offline; [ARCHITECTURE.md](ARCHITECTURE.md) §1–7; code `billcheck/agents.py` `build_graph()`; `tests/test_architecture_graph.py` checks that the documented nodes match the compiled graph; `screenshots/01-app-streamlit-cloud-llm.png`, `02-app-local-sample-bill-llm.png`, `03-app-local-line-review-letter-llm.png`, `10-api-analyze-json-fields.png`, `11-api-flagged-vs-clean-bill.png` | In repo |
 | Integration across capstone projects (≥ 3) | Each prior project's contribution and the rationale | FINAL_REPORT §3: **four** projects, P2 statistics, P3 classification, P5 generative, P6 agentic RAG (plus IHDS design patterns), each with files and rationale; README "Earlier capstones reused"; [proposal.md §8](proposal.md#8-reuse-of-earlier-capstones) | In repo |
-| Technical decision justification | Tradeoffs, limitations, alternatives | FINAL_REPORT §4: 12 decisions, each with the alternative considered and the cost accepted; "Design decisions and alternatives" under every section of ARCHITECTURE.md; `params.yaml` comments | In repo |
+| Technical decision justification | Tradeoffs, limitations, alternatives | FINAL_REPORT §4: 13 decisions, each with the alternative considered and the cost accepted (including direct tool calls in the graph vs exposing them over MCP, and the MCP auth surface); "Design decisions and alternatives" under every section of ARCHITECTURE.md; `params.yaml` comments | In repo |
 
 ## Ethical and responsible AI reasoning
 
@@ -42,10 +42,18 @@ Status key:
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
 | Responsiveness during defense | Answers grounded in the implementation, analysis and paper: design choices, integration, ethics, limitations, deployment | All answers can be traced to FINAL_REPORT §2–§7 and the files they cite. Real-world deployment considerations are in §7. Limitations are in §6, SUBMISSION.md and each ARCHITECTURE.md section | In repo (source material); delivery is **Author action** |
-| Professional readiness | Skills showcased (technical, analytical, ethical, communication) and future improvements | FINAL_REPORT §7 skills table, next steps and deployment requirements | In repo |
+| Professional readiness | Skills showcased (technical, analytical, ethical, communication) and future improvements | FINAL_REPORT §7 skills table, next steps (including auth on the MCP HTTP transport) and deployment requirements | In repo |
 
 ## Accuracy checks performed for this submission (2026-11-30)
 
 - All metrics in FINAL_REPORT, SUBMISSION.md, DATA_CARD.md and README were checked against the committed `reports/*.json`, `models/flag_classifier_meta.json` and `data/processed/prepare_summary.json`.
 - `pytest -m "not vocareum"`: 73 passed, 2 live tests deselected. `ruff check .`: clean.
 - No secrets, `.env` files or real patient bills are committed.
+
+## MCP server check (2026-12-01)
+
+- `billcheck/mcp_server.py` (official `mcp` SDK 1.30.0, FastMCP) exposes `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags` and the `billcheck://flags`, `billcheck://disclaimer`, `billcheck://model-card` resources. Each tool wraps existing code (`run_review`, `lookup_rate`, `evaluate_line`, `evaluate_bill`, `retrieve`).
+- Verified on the Linux build box (Python 3.12): `tests/test_mcp_server.py` (9 tests, in-memory SDK client, offline); a stdio client launching `python -m billcheck.mcp_server` listed the 5 tools and 3 resources and called `lookup_price` and `review_bill`; a streamable-HTTP client on `127.0.0.1:8765/mcp` called `check_ncci` and `search_policy`; `route="mcp"` log lines were written to stderr.
+- The Streamlit app was checked with `mcp` blocked from import (Streamlit AppTest: no exceptions; a sample review rendered). `mcp` is in `requirements-mcp.txt`, not `requirements.txt`.
+- `pytest -m "not vocareum"`: 81 passed, 1 skipped (Prefect not installed on the build box), 2 live tests deselected. `ruff check .`: clean.
+- Not verified: use inside Claude Desktop or Cursor, and the HTTP transport has no authentication.

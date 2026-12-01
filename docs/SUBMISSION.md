@@ -17,7 +17,7 @@ The final report, organised by the seven defense sections, is [FINAL_REPORT.md](
 | Agentic application (P6) | `billcheck/agents.py`, `safety.py`, `rag.py`, `reviewer.py`, `writer.py` | LangGraph with a rule guard, closed-tool planner, rules first, then pricing, classifier, and RAG in parallel, locked-table writer, rule reviewer |
 | LLM use | `billcheck/extract.py`, `writer.py`, `reviewer.py` | gpt-4o-mini only, when `OPENAI_API_KEY` is set; otherwise regex + template |
 | Evaluation | `reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `billcheck/llm_eval.py` | Classifier metrics on held-out CMS states; llm_eval is synthetic e2e only |
-| Application UI / API | `app.py`, `billcheck/api.py` | Streamlit in-process graph; optional FastAPI |
+| Application UI / API | `app.py`, `billcheck/api.py`, `billcheck/mcp_server.py` | Streamlit in-process graph; optional FastAPI; optional MCP server (stdio / streamable HTTP) exposing the same graph and tools |
 | Reproducible pipeline | `dvc.yaml`, `params.yaml`, `billcheck/mlops/` | Local DVC stages and an optional Prefect flow |
 | Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose stack (api, Loki, Alloy, Grafana) verified healthy on macOS Docker Desktop on 2026-11-30 |
 | Privacy and safety | `billcheck/safety.py`, `reviewer.py`, tests | Redaction, injection/scope block, forbidden phrases, no PHI in the repo |
@@ -39,6 +39,7 @@ The final report, organised by the seven defense sections, is [FINAL_REPORT.md](
 | `billcheck/reviewer.py` | Disclaimer, citations, exact amounts, forbidden phrases; optional LLM-as-judge |
 | `billcheck/agents.py` | LangGraph orchestration (`run_review`) |
 | `billcheck/api.py` | FastAPI `/health` and `/analyze` with request-id JSON logs |
+| `billcheck/mcp_server.py` | MCP server (FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags`; `route="mcp"` JSON logs |
 | `billcheck/logging_config.py` | Allow-listed JSON logs for Loki |
 | `billcheck/tracing.py` / `otel_tracing.py` / `loki_push.py` | Env-gated LangSmith, Arize AX + Phoenix (OpenInference), Grafana Cloud Loki push; no-op without keys |
 | `billcheck/cm_analysis.py` | Confusion matrix, Wilson, bootstrap, ECE, optional plots |

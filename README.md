@@ -28,6 +28,7 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | TF-IDF RAG over paraphrased CMS/NCCI passages with source URLs (P6) | Built |
 | LangGraph: safety guard, planner, rules first, then pricing, classifier, and RAG in parallel, writer, rule reviewer (max 2 revisions) | Built |
 | FastAPI (`billcheck/api.py`) and Streamlit (`app.py` at repo root, in-process graph) | Built |
+| MCP server (`billcheck/mcp_server.py`, official `mcp` SDK / FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags` over stdio or streamable HTTP | Built (optional, `requirements-mcp.txt`). Verified 2026-12-01 on the Linux build box: stdio and streamable-HTTP tool lists and calls, plus 9 in-memory SDK tests. Not yet tried inside Claude Desktop or Cursor |
 | Streamlit Community Cloud entrypoint, secrets, template fallback | Built |
 | `scripts/download_data.py` with official CMS URLs; large files not committed | Built |
 | DVC pipeline (`dvc.yaml`, `params.yaml`) | Built; run locally |
@@ -44,7 +45,7 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 
 Full diagrams, design decisions, assumptions, and limitations are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Mermaid sources and rendered PNGs are in [`docs/diagrams/`](docs/diagrams/). Regenerate the agent graph from the compiled LangGraph with `python scripts/export_graph.py`.
 
-The Streamlit app and the FastAPI service both call `billcheck.agents.run_review()`, which runs this graph **in process**. The Streamlit app does not depend on a running API.
+There are three front doors to the same graph and tools. The Streamlit app, the FastAPI service and the `review_bill` tool of the [MCP server](#mcp-server) all call `billcheck.agents.run_review()`, which runs this graph **in process**. The other MCP tools wrap the same functions the graph's nodes use (`lookup_rate`, `evaluate_bill`, `retrieve`). The Streamlit app does not depend on a running API or MCP server.
 
 ![BillCheck LangGraph agent graph](docs/diagrams/02_agent_graph.png)
 
@@ -137,6 +138,50 @@ gpt-4o-mini extraction check. Set `MLFLOW_TRACKING_URI` to log to a remote MLflo
 
 Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit/secrets.toml`.
 
+## MCP server
+
+`billcheck/mcp_server.py` exposes BillCheck to MCP clients (Claude Desktop, Cursor, the MCP Inspector) with the official `mcp` Python SDK (FastMCP, `mcp==1.30.0`). It is a third front door next to Streamlit and FastAPI. Every tool wraps an existing code path; nothing is reimplemented.
+
+| Tool | Wraps | What it returns |
+| --- | --- | --- |
+| `review_bill(bill_text, use_llm=false)` | `billcheck.agents.run_review` (PHI redaction, safety guard, full LangGraph) | Status, guard reasons, locked table with flags, cited passages, draft letter, reviewer verdict, disclaimer. No bill text is echoed back. `use_llm=true` uses gpt-4o-mini only when the server has `OPENAI_API_KEY` |
+| `lookup_price(cpt_code, state="", billed=null)` | `billcheck.rates.lookup_rate`, `public_description`; `billcheck.rules.evaluate_line` when `billed` is given | CMS 2024 Medicare submitted / allowed / paid for the code (state row or National), plus ratio, robust z and price flags for a billed amount |
+| `check_ncci(codes, units={}, modifiers={})` | `billcheck.rules.evaluate_bill` | NCCI PTP pairs, MUE unit-cap hits and duplicate lines, and the table source |
+| `search_policy(query, k=3)` | `billcheck.rag.retrieve` | Top-k billing-rule passages with `rule_id`, title, source URL and score (query PHI-redacted first) |
+| `explain_flags()` | `billcheck.rules` thresholds from `params.yaml` | Every flag and its trigger: `HIGH_ALLOWED_RATIO` at billed ≥ 3.0× Medicare allowed, `HIGH_ROBUST_Z` at robust z ≥ 3.0, PTP, MUE, DUPLICATE, the $400 GFE threshold |
+
+Resources: `billcheck://flags`, `billcheck://disclaimer`, `billcheck://model-card` (the classifier model card from `docs/SUBMISSION.md` plus held-out metrics).
+
+Run it:
+
+```bash
+pip install -r requirements-mcp.txt                    # optional; not part of the Streamlit Cloud set
+python -m billcheck.mcp_server                         # stdio (what Claude Desktop / Cursor launch)
+python -m billcheck.mcp_server --transport streamable-http --port 8765   # http://127.0.0.1:8765/mcp
+npx @modelcontextprotocol/inspector python -m billcheck.mcp_server       # optional Inspector UI (not tried here)
+```
+
+Client config (Claude Desktop `claude_desktop_config.json`, or Cursor `.cursor/mcp.json`). Use absolute paths to your clone and to the virtualenv's Python:
+
+```json
+{
+  "mcpServers": {
+    "billcheck": {
+      "command": "/path/to/medical-bill-checker/.venv/bin/python",
+      "args": ["-m", "billcheck.mcp_server"],
+      "cwd": "/path/to/medical-bill-checker",
+      "env": { "PYTHONPATH": "/path/to/medical-bill-checker" }
+    }
+  }
+}
+```
+
+For the HTTP transport, Cursor also accepts `{"mcpServers": {"billcheck": {"url": "http://127.0.0.1:8765/mcp"}}}`.
+
+Safety and logging: `review_bill` goes through the same redaction and rule-based guard as the app, so prompt-injection and dosing/diagnosis requests come back `blocked`. It accepts text only (no file paths) and caps input at 100,000 characters. Every tool call writes one allow-listed `event="mcp_tool"` JSON line with `route="mcp"` (tool name, status, latency, result count; never arguments or results). `review_bill` also writes the normal `event="review"` line with `route="mcp"` and the same request id, so MCP traffic shows up in Loki / Grafana next to app traffic. On MCP, logs go to stderr because stdio uses stdout for JSON-RPC. **The HTTP transport has no authentication.** It binds to 127.0.0.1 by default; do not expose it on a public interface (adding auth is a next step).
+
+What was verified (2026-12-01, Linux build box, Python 3.12): `tests/test_mcp_server.py` lists the tools and resources and calls every tool through the SDK's in-memory client session (offline, no key); a real stdio client launched `python -m billcheck.mcp_server`, listed the 5 tools and 3 resources, and called `lookup_price` and `review_bill`; a streamable-HTTP client on port 8765 called `check_ncci` and `search_policy`; the `route="mcp"` log lines appeared on stderr. Not yet tried inside Claude Desktop or Cursor themselves, and not added to the Docker compose stack.
+
 ## Deploy to Streamlit Community Cloud
 
 `app.py` at the repository root is a standalone Streamlit app. It runs the LangGraph in-process and does **not** call FastAPI. Startup reads the committed `data/processed/` extract (~8.1 MB) plus `data/samples/` passages and `models/flag_classifier.joblib`. It does not download raw CMS files at runtime.
@@ -157,7 +202,7 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
 6. Deploy. If secrets are omitted, the app still runs in **template mode** (regex extraction and a deterministic letter).
 7. Do not upload real patient bills to the public app.
 
-`requirements.txt` is the Cloud install set (lean). Do not point Cloud at `requirements-mlops.txt`.
+`requirements.txt` is the Cloud install set (lean). Do not point Cloud at `requirements-mlops.txt` or `requirements-mcp.txt`.
 
 ## MLOps and observability (local)
 
@@ -176,7 +221,7 @@ Run evidence captured on 2026-11-30 (deployed app, FastAPI, DVC, LangSmith, Phoe
 ## Tests
 
 ```bash
-pytest
+pytest -m "not vocareum"    # offline suite, includes tests/test_mcp_server.py (skipped if `mcp` is not installed)
 # live gpt-4o-mini extraction (optional):
 pytest -m vocareum
 ```

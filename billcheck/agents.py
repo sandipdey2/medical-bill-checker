@@ -311,13 +311,21 @@ def _usage_handler():
     return _Counting()
 
 
-def run_review(text: str = "", pdf_path: str | None = None, use_llm: bool | None = None) -> dict:
+def run_review(
+    text: str = "",
+    pdf_path: str | None = None,
+    use_llm: bool | None = None,
+    *,
+    route: str = "run_review",
+    method: str = "inprocess",
+) -> dict:
     """Run the graph in-process (no FastAPI). Default use_llm follows whether a key is configured.
 
     Observability (all env-gated, all no-ops without keys): one JSON log line per review to
     stdout and, if configured, Grafana Cloud Loki; LangSmith runs via a redacting client;
     OpenInference spans to Arize AX and/or Phoenix. PHI-like text is redacted before the graph
-    starts, so no tracing backend sees the raw bill.
+    starts, so no tracing backend sees the raw bill. `route` and `method` only label the log event
+    (the MCP server passes route="mcp"); they do not change the graph.
     """
     import time
 
@@ -331,7 +339,9 @@ def run_review(text: str = "", pdf_path: str | None = None, use_llm: bool | None
     configure()
     ls_tracing.configure()
     otel_tracing.configure()
-    rid = new_request_id()
+    # Reuse a caller's request id (FastAPI middleware, MCP tool wrapper) so its log lines and the
+    # review event correlate; otherwise mint a new one.
+    rid = new_request_id(request_id_var.get() or None)
     token = request_id_var.set(rid)
     if use_llm is None:
         use_llm = llm_configured()
@@ -354,7 +364,7 @@ def run_review(text: str = "", pdf_path: str | None = None, use_llm: bool | None
             usage = _usage_totals(cb)
             latency_ms = int((time.perf_counter() - started) * 1000)
             span.annotate(result, {"latency_ms": latency_ms, **usage})
-        log_review(result, use_llm=bool(use_llm), request_id=rid, latency_ms=latency_ms, usage=usage, trace_id=span.trace_id)
+        log_review(result, use_llm=bool(use_llm), request_id=rid, latency_ms=latency_ms, usage=usage, trace_id=span.trace_id, route=route, method=method)
     finally:
         request_id_var.reset(token)
     return result
