@@ -28,7 +28,8 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | TF-IDF RAG over paraphrased CMS/NCCI passages with source URLs (P6) | Built |
 | LangGraph: safety guard, planner, rules first, then pricing, classifier, and RAG in parallel, writer, rule reviewer (max 2 revisions) | Built |
 | FastAPI (`billcheck/api.py`) and Streamlit (`app.py` at repo root, in-process graph) | Built |
-| MCP server (`billcheck/mcp_server.py`, official `mcp` SDK / FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags` over stdio or streamable HTTP | Built (optional, `requirements-mcp.txt`). Verified 2026-12-01 on the Linux build box: stdio and streamable-HTTP tool lists and calls, plus 9 in-memory SDK tests. Not yet tried inside Claude Desktop or Cursor |
+| MCP server (`billcheck/mcp_server.py`, official `mcp` SDK / FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags` (+ `recent_reviews`, `get_review` with Neon memory) over stdio or streamable HTTP | Built (optional, `requirements-mcp.txt`). Verified 2026-12-01 on the Linux build box: stdio and streamable-HTTP tool lists and calls, plus 9 in-memory SDK tests. Not yet tried inside Claude Desktop or Cursor |
+| Neon Postgres memory (`billcheck/memory.py`): LangGraph `PostgresSaver` checkpoints per review thread (inspect / resume) + a metadata-only `reviews` history table written by every front door; MCP `recent_reviews` / `get_review`, FastAPI `GET /reviews`, Streamlit "Recent reviews" expander | Built, off unless `DATABASE_URL` is set. Verified 2026-12-01 against a real Neon database (`pytest -m neon`: 4 live tests) |
 | Streamlit Community Cloud entrypoint, secrets, template fallback | Built |
 | `scripts/download_data.py` with official CMS URLs; large files not committed | Built |
 | DVC pipeline (`dvc.yaml`, `params.yaml`) | Built; run locally |
@@ -46,6 +47,8 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 Full diagrams, design decisions, assumptions, and limitations are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Mermaid sources and rendered PNGs are in [`docs/diagrams/`](docs/diagrams/). Regenerate the agent graph from the compiled LangGraph with `python scripts/export_graph.py`.
 
 There are three front doors to the same graph and tools. The Streamlit app, the FastAPI service and the `review_bill` tool of the [MCP server](#mcp-server) all call `billcheck.agents.run_review()`, which runs this graph **in process**. The other MCP tools wrap the same functions the graph's nodes use (`lookup_rate`, `evaluate_bill`, `retrieve`). The Streamlit app does not depend on a running API or MCP server.
+
+When `DATABASE_URL` is set, all three front doors also share [Neon Postgres memory](#memory-neon-postgres): the graph is checkpointed per review thread and each review leaves one metadata-only row in a `reviews` table.
 
 ![BillCheck LangGraph agent graph](docs/diagrams/02_agent_graph.png)
 
@@ -149,6 +152,8 @@ Copy `.env.example` to `.env` for local keys. Never commit `.env` or `.streamlit
 | `check_ncci(codes, units={}, modifiers={})` | `billcheck.rules.evaluate_bill` | NCCI PTP pairs, MUE unit-cap hits and duplicate lines, and the table source |
 | `search_policy(query, k=3)` | `billcheck.rag.retrieve` | Top-k billing-rule passages with `rule_id`, title, source URL and score (query PHI-redacted first) |
 | `explain_flags()` | `billcheck.rules` thresholds from `params.yaml` | Every flag and its trigger: `HIGH_ALLOWED_RATIO` at billed ≥ 3.0× Medicare allowed, `HIGH_ROBUST_Z` at robust z ≥ 3.0, PTP, MUE, DUPLICATE, the $400 GFE threshold |
+| `recent_reviews(limit=10)` | `billcheck.memory.list_reviews` | Latest review-history rows from Neon (metadata only). `configured=false` without `DATABASE_URL` |
+| `get_review(review_id)` | `billcheck.memory.get_review`, `thread_history` | One stored review row plus its checkpointed graph steps |
 
 Resources: `billcheck://flags`, `billcheck://disclaimer`, `billcheck://model-card` (the classifier model card from `docs/SUBMISSION.md` plus held-out metrics).
 
@@ -182,6 +187,50 @@ Safety and logging: `review_bill` goes through the same redaction and rule-based
 
 What was verified (2026-12-01, Linux build box, Python 3.12): `tests/test_mcp_server.py` lists the tools and resources and calls every tool through the SDK's in-memory client session (offline, no key); a real stdio client launched `python -m billcheck.mcp_server`, listed the 5 tools and 3 resources, and called `lookup_price` and `review_bill`; a streamable-HTTP client on port 8765 called `check_ncci` and `search_policy`; the `route="mcp"` log lines appeared on stderr. Not yet tried inside Claude Desktop or Cursor themselves, and not added to the Docker compose stack.
 
+## Memory (Neon Postgres)
+
+BillCheck can remember reviews in a [Neon](https://neon.tech) serverless Postgres database. It is **off by default**: with no `DATABASE_URL`, nothing connects, `psycopg` is never imported, and the app, API and MCP server behave exactly as before. The code is in [`billcheck/memory.py`](billcheck/memory.py).
+
+There are two kinds of memory, both in one database:
+
+| Memory | What it is | Tables |
+| --- | --- | --- |
+| **Agent memory** (LangGraph checkpointer) | `get_graph(checkpointed=True)` compiles the same graph with `langgraph-checkpoint-postgres`'s `PostgresSaver`. Each review runs as a **thread** (`thread_id`, default = the review id) and every super-step is saved, so a thread can be inspected step by step (`memory.thread_state`, `memory.thread_history`) or resumed after an interruption (`agents.resume_review(thread_id)`) | `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations` (created by the library's `setup()`) |
+| **Review history** | One metadata row per review from every front door (`route` = `app`, `api` or `mcp`) | `reviews` |
+
+`reviews` columns: `review_id`, `created_at`, `route`, `method`, `env`, `status`, `blocked`, `guard_reasons`, `n_lines`, `n_flagged`, `flags` (flag name → count, e.g. `{"HIGH_ALLOWED_RATIO": 3, "PTP": 1}`), `letter_source`, `extract_method`, `revisions`, `use_llm`, `latency_ms`, `llm_calls`, `tokens_in`, `tokens_out`, `tokens_total`, `thread_id`, and `summary`, a sentence built only from those numbers (e.g. "3 line(s), 3 flagged (HIGH_ALLOWED_RATIOx3, HIGH_ROBUST_Zx1, PTPx1); letter=template, status=accepted, revisions=0.").
+
+**What is stored and what is not (PHI policy)**
+
+- `reviews` holds **no text from the bill**: no line descriptions, no letter, no hospital or patient name, no account number. Only ids, counts, flag names, timings and token counts.
+- Checkpoints hold the graph state, which is the **redacted** bill text and what the graph derived from it (extracted code/units/charge lines, the locked price table, flags, cited passages, the draft letter). `run_review` redacts names, addresses, DOB, MRN/account numbers, phones and emails **before** the graph starts, so the raw bill never reaches a checkpoint. For an uploaded PDF, the text is extracted and redacted first and the thread stores that text, not the file path. Redaction is rule-based and can miss unusual formats, so treat checkpoints as sensitive and do not paste real patient bills.
+- Nothing is deleted automatically yet. A retention policy (e.g. delete checkpoints after 30 days) is a next step.
+
+**Fail-soft:** if the database is unreachable, one warning is logged (`event="memory"`, exception class only), the review runs on the plain graph, and the history row is skipped. Memory then stays off for 60 seconds before it retries. A database problem never fails a review.
+
+**Set up**
+
+```bash
+pip install -r requirements.txt            # includes langgraph-checkpoint-postgres, psycopg[binary], psycopg-pool
+export DATABASE_URL='postgresql://...'      # Neon pooled connection string (Neon console > Connect > Pooled); NEON_DATABASE_URL also works
+python -m billcheck.memory init             # creates `reviews` and runs the checkpointer's setup()
+python -m billcheck.memory status           # reachable? row counts per table
+python -m billcheck.memory list 10          # last 10 review rows (metadata only)
+python -m billcheck.memory get <review_id>
+```
+
+You can also put `DATABASE_URL=...` in your local `.env` (git-ignored). `BILLCHECK_MEMORY=0` turns memory off even when a URL is set. Use the **pooled** Neon URL (host ends in `-pooler`); the pool disables server-side prepared statements so it works through Neon's PgBouncer.
+
+Where to see it:
+
+- **Streamlit:** a "Recent reviews (Neon memory, metadata only)" expander under the results, shown only when a database is configured.
+- **FastAPI:** `POST /analyze` returns `review_id` (and `thread_id`, and accepts an optional `thread_id`); `GET /reviews?limit=20` and `GET /reviews/{review_id}`.
+- **MCP:** `recent_reviews(limit=10)` and `get_review(review_id)` (the row plus the thread's checkpoint steps). Both return `configured=false` without a database.
+
+**Streamlit Community Cloud (optional):** add `DATABASE_URL = "postgresql://..."` (pooled) under **App settings → Secrets**. Leave it out and the live app runs exactly as before.
+
+What was verified (2026-12-01, Linux build box, Python 3.12, Neon project `billcheck-memory`, Postgres 17, AWS us-west-2): `tests/test_memory_neon.py` (`pytest -m neon`) created the tables, wrote a review row and read it back, checked that the stored row and the raw checkpoint rows contain no test PHI, inspected a 9-checkpoint thread, and paused a thread before the writer, dropped every in-process handle and resumed it from Neon to `accepted`. FastAPI `/analyze` + `/reviews`, the MCP `review_bill` → `recent_reviews` → `get_review` flow (including a blocked prompt-injection row) and the Streamlit app (AppTest, with and without a database) were also run against the same database. The build box only allows HTTPS egress, so those runs reached Neon through Neon's WebSocket proxy (port 443) via a local bridge; on a normal network `psycopg` connects directly on port 5432.
+
 ## Deploy to Streamlit Community Cloud
 
 `app.py` at the repository root is a standalone Streamlit app. It runs the LangGraph in-process and does **not** call FastAPI. Startup reads the committed `data/processed/` extract (~8.1 MB) plus `data/samples/` passages and `models/flag_classifier.joblib`. It does not download raw CMS files at runtime.
@@ -199,6 +248,7 @@ What was verified (2026-12-01, Linux build box, Python 3.12): `tests/test_mcp_se
      - Arize AX: `ARIZE_SPACE_ID`, `ARIZE_API_KEY` (optional `ARIZE_PROJECT_NAME`, default `billcheck-agents`)
      - Phoenix Cloud: `PHOENIX_COLLECTOR_ENDPOINT` (your space URL), `PHOENIX_API_KEY`
      - LangSmith: `LANGSMITH_API_KEY` (optional `LANGSMITH_PROJECT`)
+     - Neon Postgres memory: `DATABASE_URL` (pooled Neon connection string). Optional; see [Memory](#memory-neon-postgres)
 6. Deploy. If secrets are omitted, the app still runs in **template mode** (regex extraction and a deterministic letter).
 7. Do not upload real patient bills to the public app.
 
@@ -221,7 +271,9 @@ Run evidence captured on 2026-11-30 (deployed app, FastAPI, DVC, LangSmith, Phoe
 ## Tests
 
 ```bash
-pytest -m "not vocareum"    # offline suite, includes tests/test_mcp_server.py (skipped if `mcp` is not installed)
+pytest -m "not vocareum and not neon"    # offline suite (no key, no database); includes tests/test_mcp_server.py and tests/test_memory.py
+# live Neon memory (optional; writes test rows to the database in DATABASE_URL):
+pytest -m neon
 # live gpt-4o-mini extraction (optional):
 pytest -m vocareum
 ```

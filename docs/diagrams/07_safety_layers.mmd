@@ -10,9 +10,11 @@ flowchart TB
   L5["5. Optional llm_judge when a key is set\nFaithfulness below 0.8 adds a failure.\nThe judge never replaces the rule verdict."]
   L6["6. Evaluator-optimizer cap\nMAX_REVISIONS = 2. On cap: template_letter,\nletter_source = template_capped,\nstatus = human_review."]
   L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nMCP tool calls log tool name, status, latency only.\nArize hides prompt content by default."]
+  L8["8. Memory at rest — only with DATABASE_URL\nreviews row: ids, counts, flag names,\nlatency, tokens. No bill text or letter.\nCheckpoints hold redacted state only;\na PDF is extracted and redacted first.\nDB down: warn, plain graph, review returns."]
   OUT["Returned letter and line table\nFlags mean review this line, not a legal finding"]
 
   IN --> L1
   L1 -->|blocked| L1b
   L1b --> OUT
-  L1 -->|passed| L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> OUT
+  L1b -.->|"row: blocked + reasons only"| L8
+  L1 -->|passed| L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8 --> OUT

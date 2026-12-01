@@ -42,6 +42,8 @@ BillCheck is a LangGraph workflow (`billcheck/agents.py`, `build_graph()`) with 
 
 All three call the same `run_review()`. The MCP server also publishes the graph's own tool functions, without reimplementing them: `review_bill` (the full graph, with the same redaction and safety guard), `lookup_price` (`rates.lookup_rate`), `check_ncci` (`rules.evaluate_bill`), `search_policy` (`rag.retrieve`) and `explain_flags` (the `params.yaml` thresholds), plus flag, disclaimer and model-card resources. Every MCP call writes an allow-listed `route="mcp"` log line to Loki, never the bill text. Verified on 2026-12-01 with SDK clients over stdio and HTTP and with 9 offline tests (`tests/test_mcp_server.py`); not yet tried inside Claude Desktop or Cursor.
 
+**Memory (Neon Postgres, optional).** When `DATABASE_URL` is set, the three front doors share memory in a Neon serverless Postgres database (`billcheck/memory.py`). *Agent memory:* the same graph is compiled with LangGraph's `PostgresSaver`, so each review runs as a thread with a checkpoint per step that can be inspected or resumed after an interruption (`agents.resume_review`). *Review history:* each review leaves one metadata-only row in a `reviews` table (route app/api/mcp, status, line and flag counts, flag names, letter source, latency, tokens; no bill text), shown in a Streamlit "Recent reviews" expander, `GET /reviews` and the MCP tools `recent_reviews` and `get_review`. Without the variable nothing connects and behaviour is unchanged; if the database is down, the review still completes. Verified on 2026-12-01 against a real Neon project (`billcheck-memory`, AWS us-west-2) with 4 live tests (`pytest -m neon`), including a thread paused before the writer and resumed from Neon.
+
 ![System context: three front doors](diagrams/01_system_context.png)
 
 ![Agent graph](diagrams/02_agent_graph.png)
@@ -121,6 +123,7 @@ The output of P2 and the NCCI rules becomes the locked table that the P6 writer 
 | Template and regex fallback without a key, with the failure reason shown | Fail hard without a key | The demo and tests never depend on a vendor | The regex parser needs a strict `Code Units Charge` layout. Malformed input yields 0 lines (seen in testing) |
 | Streamlit runs the graph in process; FastAPI is optional | Streamlit as a thin client of FastAPI | Streamlit Community Cloud has no sidecar process | Entry points to keep in sync (all call `run_review`) |
 | Tools are direct Python function calls inside the graph; an MCP server exposes the same functions to external clients | Make the graph call its own tools over MCP; no MCP at all | Direct calls keep one process simple to test and audit, with no network hop per review. MCP lets other agents (Claude Desktop, Cursor) reuse the exact pricing, NCCI and retrieval code and the full guarded review | One more optional dependency (`mcp`, kept out of the Cloud requirements) and its own auth surface: the HTTP transport has no authentication yet, so it binds to localhost only |
+| Neon serverless Postgres for memory (LangGraph `PostgresSaver` checkpoints + a metadata-only `reviews` table), optional via `DATABASE_URL` | SQLite file; LangGraph `MemorySaver` (in-process only); no memory | Streamlit Community Cloud has an ephemeral filesystem, so SQLite or in-memory state is lost on restart and not shared by the app, API and MCP server. Neon is real Postgres (the official checkpointer works unchanged), has a free tier, scales to zero when idle, and supports branching (a throwaway branch per test run or PR) | A network dependency and a cold start of about a second after idle; a second store to secure. Mitigated by keeping it optional and fail-soft (warn and run without memory). No retention policy or per-user access control yet |
 | Commit a compact official extract (~8.1 MB loaded) | Live CMS API; the 3 GiB by-provider file | Fast, reproducible, offline | Rates are state-level Medicare averages, not hospital or commercial prices; MRFs not loaded |
 | Code numbers only, no CPT descriptors | Ship descriptions | CPT text is AMA-copyrighted | Users see the description as billed, not an official one |
 | TF-IDF RAG over paraphrased passages | Embeddings/vector DB | Deterministic, tiny, no extra service; the citation set is small | Lexical matching misses paraphrases; grounding is citation overlap, not entailment |
@@ -139,6 +142,7 @@ Each risk below is tied to a concrete safeguard in the code and a test that chec
 | **Bias across geographies and code types** | The classifier is evaluated on 14 unseen states; drift between training and test states is measured (Evidently: 4 of 9 features drifted). Medicare averages are state-level, so a high-cost state's normal prices can look high against a national reference. The model score never changes the displayed flags | `prepare.py` state split, `reports/drift_summary.json`, `reports/drift_stats.json` |
 | **Transparency** | Every flag shows its rule, reference amount, year and geography, and a source URL. The UI shows whether extraction and letter used the LLM or the fallback, with the masked failure reason | `app.py`, `rules.py`, `llm_errors.py`; `tests/test_llm_errors.py` |
 | **Accountability and vendor lock-in** | Single allowed model, fixed seed and temperature 0 where supported. Reproducible DVC pipeline with a committed `dvc.lock`. Quality gate fails the pipeline if recall < 0.80, ROC-AUC < 0.80 or precision < 0.12 | `config.model_name`, `dvc.yaml`, `quality.py`; `tests/test_quality_gate.py` |
+| **Data retention and stored PHI** (a review database turns a one-off check into a record) | Memory is opt-in (`DATABASE_URL`). The `reviews` table stores metadata only (counts, flag names, timings, tokens; no bill text, names, account numbers or letters). Checkpoints store the graph state after redaction, never the raw bill; a PDF is extracted and redacted before the thread starts, and the file path is not stored. A database failure never blocks a review. Limits stated plainly: regex redaction can miss free-prose names, there is no automatic deletion yet, and anyone with the connection string can read all rows | `memory.build_row`, `agents._checkpoint_input`; `tests/test_memory.py` (row and checkpoint contain no test PHI, unreachable DB fails soft), `tests/test_memory_neon.py` (same checks on the raw Neon rows) |
 | **Intellectual property** | CPT descriptors are never redistributed; matching is by code number | `scripts/build_cms_extract.py`, README CPT caveat |
 
 **How ethics changed the design.** The disclaimer and forbidden-phrase list are why the reviewer is code, not a prompt. The PHI risk is why redaction runs twice: before the graph (so no prompt holds the raw paste) and again at trace export, and why logs are allow-listed rather than filtered. The overclaiming risk is why the classifier is not allowed to flag lines. Bias is why the split holds out whole states, not random rows.
@@ -229,12 +233,11 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 - The first classifier, which rediscovered rule flags on 48 synthetic lines, measured nothing useful.
 - The silent fallback hid a broken key.
 - The Docker image initially priced against sample tables until `data/processed` was copied in (commit f8f1d89).
--
 
 **What I would do differently.** I would build visible error reporting and a stricter input validator from day one, and decide the evaluation label before writing the model code.
 
 **Real-world deployment considerations.**
-- A production service would need authentication, rate limiting, HIPAA-grade hosting with a BAA-covered LLM endpoint, audit logs, and retention rules for uploaded bills.
+- A production service would need authentication, rate limiting, HIPAA-grade hosting with a BAA-covered LLM endpoint (and a BAA-covered database for memory), audit logs, and retention rules for uploaded bills and stored review threads.
 - It would also need NER-based PHI detection (for example Presidio) on top of the regexes.
 - A human-review queue for `human_review` letters.
 - Alerts on Loki metrics (fallback rate, latency, error rate).
@@ -242,6 +245,7 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 - An AMA license if CPT descriptors were ever shown.
 
 **Next steps with more time or resources.**
+- A retention policy for Neon memory (for example, delete checkpoints after 30 days and keep only the metadata rows), Postgres row-level security so each user or clinic sees only its own reviews, and a Neon branch per test run so live tests never touch production rows.
 - Authentication on the MCP server's HTTP transport (OAuth or token verification, which the SDK supports), plus rate limiting, before exposing it beyond localhost.
 - OCR for scanned bills.
 - Hospital MRF negotiated and cash rates, to compare against what a hospital itself published.
@@ -254,7 +258,7 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 
 | Skill area | Evidence |
 | --- | --- |
-| Technical | LangGraph multi-node agent, FastAPI, Streamlit and an MCP server, DVC/MLflow/Prefect/Evidently, Docker, Loki/Grafana, OpenTelemetry tracing |
+| Technical | LangGraph multi-node agent with Postgres checkpointing (Neon), FastAPI, Streamlit and an MCP server, DVC/MLflow/Prefect/Evidently, Docker, Loki/Grafana, OpenTelemetry tracing |
 | Analytical | Robust statistics, leakage-aware labels and state-held-out evaluation, confidence intervals, drift testing |
 | Ethical | PHI redaction before LLM and telemetry, scope guard, forbidden-claim reviewer, honest limitations |
 | Communication | Plain-language letters and disclaimers, diagrams, and this report, written for both patients and engineers |
@@ -272,7 +276,7 @@ The seven required sections in order, with a time budget that leaves one minute 
 | 0:00–1:30 | 1. Industry context and problem | Price transparency law vs unreadable bills; users; no labeled overcharge data; what BillCheck will not do | Sample bill with a flagged line |
 | 1:30–4:00 | 2. Integrated system overview | One graph, three front doors (Streamlit, FastAPI, MCP); node-by-node; LLM only for extraction and writing; locked table; 60-second live demo or screenshot | `docs/diagrams/02_agent_graph.png`, `screenshots/01-app-streamlit-cloud-llm.png` |
 | 4:00–5:30 | 3. Integration of prior capstones | P2 statistics, P3 classifier, P5 synthetic bills, P6 agentic RAG (+ IHDS patterns): what each contributes and why | Table from §3 |
-| 5:30–7:30 | 4. Technical decisions and tradeoffs | Rules vs model for flags; robust z; real CMS label and state split; recall-oriented threshold; gpt-4o-mini constraint; in-process Streamlit; direct tool calls vs MCP | Table from §4 |
+| 5:30–7:30 | 4. Technical decisions and tradeoffs | Rules vs model for flags; robust z; real CMS label and state split; recall-oriented threshold; gpt-4o-mini constraint; in-process Streamlit; direct tool calls vs MCP; Neon memory vs SQLite / in-memory | Table from §4 |
 | 7:30–9:30 | 5. Ethics and responsible AI | Misleading claims, hallucinated numbers, PHI, misuse, geographic bias, each with the safeguard in code | `docs/diagrams/07_safety_layers.png` |
 | 9:30–12:30 | 6. Evaluation, limitations, risks | Held-out metrics and what precision 0.153 means; synthetic e2e results; failure cases (silent fallback fixed, 0-line parse, free-text PHI, calibration, drift); MLOps and monitoring evidence | `reports/confusion_matrix.png`, Grafana dashboard screenshot |
 | 12:30–14:00 | 7. Professional relevance and next steps | What worked or didn't, deployment requirements, next steps, skills demonstrated | Table from §7 |
@@ -285,4 +289,5 @@ pip install -r requirements.txt -r requirements-mlops.txt
 dvc repro && dvc metrics show      # regenerates reports/*.json
 pytest -m "not vocareum"           # offline suite
 pytest -m vocareum                 # live gpt-4o-mini checks (needs OPENAI_API_KEY / OPENAI_BASE_URL)
+pytest -m neon                     # live Neon memory checks (needs DATABASE_URL; writes test rows)
 ```

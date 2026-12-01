@@ -9,6 +9,10 @@ Python SDK (FastMCP). Nothing is reimplemented here: each tool is a thin wrapper
     check_ncci     -> billcheck.rules.evaluate_bill (PTP pairs, MUE unit caps, duplicates)
     search_policy  -> billcheck.rag.retrieve (TF-IDF over paraphrased public billing rules)
     explain_flags  -> thresholds from params.yaml via billcheck.rules._thresholds
+    recent_reviews -> billcheck.memory.list_reviews (Neon Postgres review history; metadata only)
+    get_review     -> billcheck.memory.get_review + thread_history (checkpointed graph steps)
+
+The two memory tools return configured=false unless DATABASE_URL / NEON_DATABASE_URL is set.
 
 Resources: billcheck://flags, billcheck://disclaimer, billcheck://model-card.
 
@@ -147,7 +151,7 @@ def review_bill(bill_text: str, use_llm: bool = False) -> dict[str, Any]:
         raise ValueError("bill_text is empty")
     if len(text) > MAX_BILL_CHARS:
         raise ValueError(f"bill_text is longer than {MAX_BILL_CHARS} characters")
-    result = run_review(text=text, use_llm=bool(use_llm), route="mcp", method=_STATE["method"])
+    result = run_review(text=text, use_llm=bool(use_llm), route="mcp", method=_STATE["method"], source="mcp")
     bill = dict(result.get("bill") or {})
     out = {
         "status": result.get("status"),
@@ -162,8 +166,11 @@ def review_bill(bill_text: str, use_llm: bool = False) -> dict[str, Any]:
         "letter_source": result.get("letter_source"),
         "review": result.get("review") or {},
         "revisions": int(result.get("revisions") or 0),
+        "review_id": result.get("review_id"),
         "disclaimer": DISCLAIMER,
     }
+    if result.get("thread_id"):
+        out["thread_id"] = result["thread_id"]
     for key in _DROP_KEYS:
         out.pop(key, None)
     # Every string passes through the same redactor used for traces (second pass; the graph
@@ -267,6 +274,45 @@ def search_policy(query: str, k: int = 3) -> dict[str, Any]:
     q = redact(str(query or ""))[:MAX_QUERY_CHARS]
     k = max(1, min(int(k), MAX_K))
     return _jsonable({"query": q, "k": k, "results": retrieve(q, k=k)})
+
+
+@mcp.tool()
+@_logged("recent_reviews")
+def recent_reviews(limit: int = 10) -> dict[str, Any]:
+    """List the most recent BillCheck reviews from Neon Postgres memory, newest first.
+
+    Metadata only: review id, time, front door (app/api/mcp), status, line and flag counts, flag
+    names, letter source, latency and token counts, and a one-line summary built from those numbers.
+    Never bill text, names, account numbers or letters. Returns configured=false when the server has
+    no DATABASE_URL.
+    """
+    from . import memory
+
+    limit = max(1, min(int(limit or 10), 50))
+    rows = memory.list_reviews(limit) if memory.configured() else []
+    return _jsonable({"configured": memory.configured(), "results": rows})
+
+
+@mcp.tool()
+@_logged("get_review")
+def get_review(review_id: str) -> dict[str, Any]:
+    """Fetch one stored review (metadata only) by its review_id, plus its checkpointed graph steps
+    when the review ran with Neon memory (thread history: step, next node, status)."""
+    from . import memory
+
+    rid = str(review_id or "").strip()
+    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", rid):
+        raise ValueError("review_id must be 1-64 characters of letters, digits, '.', '_' or '-'")
+    if not memory.configured():
+        return {"configured": False, "review": None}
+    row = memory.get_review(rid)
+    out: dict[str, Any] = {"configured": True, "review": row}
+    if row and row.get("thread_id"):
+        try:
+            out["thread_steps"] = memory.thread_history(row["thread_id"], limit=30)
+        except Exception as exc:  # memory is fail-soft; the row is still useful
+            out["thread_steps_error"] = type(exc).__name__
+    return _jsonable(out)
 
 
 def _flag_catalog() -> dict[str, Any]:

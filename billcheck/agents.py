@@ -244,7 +244,9 @@ def finalize(state: BillState) -> dict[str, Any]:
     return {"status": status}
 
 
-def build_graph():
+def build_graph(checkpointer=None, interrupt_before: list[str] | None = None):
+    """Compile the review graph. `checkpointer` (e.g. memory.checkpointer()'s PostgresSaver) makes
+    every super-step durable per thread_id; None keeps the original in-memory, stateless graph."""
     graph = StateGraph(BillState)
     graph.add_node("safety_guard", safety_guard)
     graph.add_node("planner", planner)
@@ -270,17 +272,52 @@ def build_graph():
     graph.add_edge("writer", "reviewer")
     graph.add_conditional_edges("reviewer", _route_review, {"writer": "writer", "finalize": "finalize"})
     graph.add_edge("finalize", END)
-    return graph.compile()
+    if checkpointer is None and not interrupt_before:
+        return graph.compile()
+    return graph.compile(checkpointer=checkpointer, interrupt_before=interrupt_before or None)
 
 
-_GRAPH = None
+# Two cached graphs: the plain one (always) and, when DATABASE_URL is set and reachable, one compiled
+# with the Neon PostgresSaver. Without a database get_graph(checkpointed=True) is the plain graph.
+_GRAPHS: dict[bool, Any] = {}
 
 
-def get_graph():
-    global _GRAPH
-    if _GRAPH is None:
-        _GRAPH = build_graph()
-    return _GRAPH
+def get_graph(checkpointed: bool = False):
+    if checkpointed:
+        if True not in _GRAPHS:
+            from . import memory
+
+            saver = memory.checkpointer()
+            if saver is None:
+                return get_graph(False)
+            _GRAPHS[True] = build_graph(checkpointer=saver)
+        return _GRAPHS[True]
+    if False not in _GRAPHS:
+        _GRAPHS[False] = build_graph()
+    return _GRAPHS[False]
+
+
+def _is_db_error(exc: BaseException) -> bool:
+    mod = type(exc).__module__ or ""
+    return mod.startswith(("psycopg", "psycopg_pool"))
+
+
+def _checkpoint_input(initial: dict) -> dict:
+    """Make sure a checkpointed thread never stores a raw bill: a PDF is read and redacted here, so
+    the thread holds redacted text instead of a file path. raw_text is already redacted."""
+    from .safety import redact
+
+    pdf = initial.get("pdf_path") or ""
+    if pdf and not str(initial.get("raw_text") or "").strip():
+        try:
+            from .extract import extract_text_from_source
+
+            text = redact(extract_text_from_source(pdf_path=pdf) or "")
+        except Exception:
+            text = ""
+        if text.strip():
+            return {**initial, "raw_text": text, "pdf_path": ""}
+    return initial
 
 
 def _usage_totals(cb) -> dict:
@@ -318,6 +355,8 @@ def run_review(
     *,
     route: str = "run_review",
     method: str = "inprocess",
+    source: str | None = None,
+    thread_id: str | None = None,
 ) -> dict:
     """Run the graph in-process (no FastAPI). Default use_llm follows whether a key is configured.
 
@@ -326,6 +365,13 @@ def run_review(
     OpenInference spans to Arize AX and/or Phoenix. PHI-like text is redacted before the graph
     starts, so no tracing backend sees the raw bill. `route` and `method` only label the log event
     (the MCP server passes route="mcp"); they do not change the graph.
+
+    Memory (only when DATABASE_URL / NEON_DATABASE_URL is set; see billcheck.memory): the graph is
+    compiled with a Neon PostgresSaver and run as thread `thread_id` (default: the review id), and
+    one metadata-only row goes to the `reviews` table. `source` names the front door for that row
+    ("app", "api", "mcp"; defaults to route). A database failure never fails the review: it falls
+    back to the plain graph and skips the row. The result carries `review_id` (and `thread_id` when
+    checkpointed).
     """
     import time
 
@@ -357,14 +403,61 @@ def run_review(
     }
     cb = _usage_handler()
     config = {"callbacks": [cb] if cb else [], "run_name": "billcheck-graph", "metadata": {"review_id": rid}, "tags": ["billcheck"]}
+    from . import memory
+
+    tid = None
+    if memory.available():
+        graph = get_graph(checkpointed=True)
+        if getattr(graph, "checkpointer", None) is not None:
+            tid = str(thread_id or rid)
+            initial = _checkpoint_input(initial)  # type: ignore[assignment]
+    else:
+        graph = get_graph()
     started = time.perf_counter()
     try:
         with ls_tracing.run_context(), otel_tracing.review_span(rid) as span:
-            result = get_graph().invoke(initial, config=config)
+            if tid:
+                try:
+                    result = graph.invoke(initial, config={**config, "configurable": {"thread_id": tid}})
+                except Exception as exc:
+                    if not _is_db_error(exc):
+                        raise
+                    memory._mark_down("checkpoint", exc)  # fail soft: rerun without memory
+                    tid = None
+                    cb = _usage_handler()
+                    config["callbacks"] = [cb] if cb else []
+                    result = get_graph().invoke(initial, config=config)
+            else:
+                result = get_graph().invoke(initial, config=config)
             usage = _usage_totals(cb)
             latency_ms = int((time.perf_counter() - started) * 1000)
             span.annotate(result, {"latency_ms": latency_ms, **usage})
-        log_review(result, use_llm=bool(use_llm), request_id=rid, latency_ms=latency_ms, usage=usage, trace_id=span.trace_id, route=route, method=method)
+        event = log_review(result, use_llm=bool(use_llm), request_id=rid, latency_ms=latency_ms, usage=usage, trace_id=span.trace_id, route=route, method=method)
+        result = dict(result)
+        result["review_id"] = rid
+        if tid:
+            result["thread_id"] = tid
+        if memory.configured():
+            memory.record_review(event, result, route=source or route, thread_id=tid)
     finally:
         request_id_var.reset(token)
     return result
+
+
+def resume_review(thread_id: str) -> dict | None:
+    """Continue a checkpointed review thread from its last saved step (no-op if it already finished).
+
+    Returns the thread's final state, or None when memory is off or the thread does not exist.
+    """
+    from . import memory
+
+    if memory.checkpointer() is None:
+        return None
+    graph = get_graph(checkpointed=True)
+    cfg = {"configurable": {"thread_id": str(thread_id)}}
+    snap = graph.get_state(cfg)
+    if not snap or not snap.values:
+        return None
+    if snap.next:
+        graph.invoke(None, config=cfg)
+    return dict(graph.get_state(cfg).values)

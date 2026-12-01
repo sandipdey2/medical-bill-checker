@@ -18,7 +18,7 @@ from mcp.shared.memory import create_connected_server_and_client_session  # noqa
 from billcheck import loki_push  # noqa: E402
 from billcheck.mcp_server import mcp as server  # noqa: E402
 
-EXPECTED_TOOLS = {"review_bill", "lookup_price", "check_ncci", "search_policy", "explain_flags"}
+EXPECTED_TOOLS = {"review_bill", "lookup_price", "check_ncci", "search_policy", "explain_flags", "recent_reviews", "get_review"}
 
 PHI_BILL = (
     "Hospital: Riverside Demo Hospital\n"

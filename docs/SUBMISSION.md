@@ -39,7 +39,8 @@ The final report, organised by the seven defense sections, is [FINAL_REPORT.md](
 | `billcheck/reviewer.py` | Disclaimer, citations, exact amounts, forbidden phrases; optional LLM-as-judge |
 | `billcheck/agents.py` | LangGraph orchestration (`run_review`) |
 | `billcheck/api.py` | FastAPI `/health` and `/analyze` with request-id JSON logs |
-| `billcheck/mcp_server.py` | MCP server (FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags`; `route="mcp"` JSON logs |
+| `billcheck/mcp_server.py` | MCP server (FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags`, plus `recent_reviews` / `get_review` when Neon memory is on; `route="mcp"` JSON logs |
+| `billcheck/memory.py` | Optional Neon Postgres memory (`DATABASE_URL`): LangGraph `PostgresSaver` checkpoints per review thread and a metadata-only `reviews` table; fail-soft; `python -m billcheck.memory init|status|list|get` |
 | `billcheck/logging_config.py` | Allow-listed JSON logs for Loki |
 | `billcheck/tracing.py` / `otel_tracing.py` / `loki_push.py` | Env-gated LangSmith, Arize AX + Phoenix (OpenInference), Grafana Cloud Loki push; no-op without keys |
 | `billcheck/cm_analysis.py` | Confusion matrix, Wilson, bootstrap, ECE, optional plots |

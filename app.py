@@ -26,6 +26,9 @@ def _copy_secrets_to_env() -> None:
         "ARIZE_SPACE_ID",
         "ARIZE_API_KEY",
         "ARIZE_PROJECT_NAME",
+        # Optional Neon Postgres memory (review history + LangGraph checkpoints)
+        "DATABASE_URL",
+        "NEON_DATABASE_URL",
     )
     for name in names:
         try:
@@ -137,15 +140,38 @@ if st.button("Review bill", type="primary"):
         st.error("Paste bill text or upload a PDF.")
     else:
         with st.spinner("Running the review graph…"):
-            result = run_review(text=text if not pdf_path else "", pdf_path=pdf_path, use_llm=use_llm)
+            result = run_review(text=text if not pdf_path else "", pdf_path=pdf_path, use_llm=use_llm, source="app")
         st.session_state["result"] = result
+
+def _recent_reviews_panel() -> None:
+    """Review history from Neon Postgres. Hidden unless DATABASE_URL is configured; never fails the page."""
+    try:
+        from billcheck import memory
+
+        if not memory.configured():
+            return
+        with st.expander("Recent reviews (Neon memory, metadata only)"):
+            rows = memory.list_reviews(10)
+            if not rows:
+                st.caption("No reviews stored yet, or the database is unreachable.")
+                return
+            import pandas as pd
+
+            cols = ["created_at", "route", "status", "n_lines", "n_flagged", "letter_source", "latency_ms", "tokens_total", "summary"]
+            st.dataframe(pd.DataFrame(rows)[cols], use_container_width=True, hide_index=True)
+            st.caption("Stored: ids, counts, flag names, latency and tokens. Never bill text, names or letters.")
+    except Exception:
+        pass
+
 
 result = st.session_state.get("result")
 if not result:
+    _recent_reviews_panel()
     st.stop()
 
 if result.get("blocked"):
     st.error(result.get("letter") or "Blocked by the safety guard.")
+    _recent_reviews_panel()
     st.stop()
 
 bill = result.get("bill") or {}
@@ -225,3 +251,4 @@ if passages:
         st.markdown(f"- **{p.get('rule_id')}** — [{p.get('source_url')}]({p.get('source_url')})  \n  {p.get('passage')[:280]}…")
 
 st.caption("Flags recommend review only. Sample rates are not a patient's official bill or a commercial allowed amount.")
+_recent_reviews_panel()

@@ -10,6 +10,10 @@ __pycache__/
 .env
 .env.*
 !.env.example
+# Local credential files (Neon, Arize, Grafana, ...). Never commit.
+.neon_env
+.*_env
+*.neon_env
 .streamlit/secrets.toml
 artifacts/
 mlruns/

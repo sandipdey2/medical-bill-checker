@@ -1,4 +1,4 @@
-%% System context for BillCheck: three front doors (Streamlit, FastAPI, MCP) to one graph and one tool set. Runtime uses the committed CMS / NCCI extract plus sample passages.
+%% System context for BillCheck: three front doors (Streamlit, FastAPI, MCP) to one graph and one tool set. Runtime uses the committed CMS / NCCI extract plus sample passages. Optional Neon Postgres memory when DATABASE_URL is set.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TB
   subgraph users["Users"]
@@ -10,7 +10,7 @@ flowchart TB
   subgraph apps["Application entrypoints"]
     ST["Streamlit app.py\nCommunity Cloud or local\nin-process graph"]
     API["FastAPI billcheck.api\noptional /health and /analyze\nStreamlit does not call this"]
-    MCP["MCP server billcheck.mcp_server\noptional, stdio or streamable HTTP\nreview_bill, lookup_price, check_ncci,\nsearch_policy, explain_flags"]
+    MCP["MCP server billcheck.mcp_server\noptional, stdio or streamable HTTP\nreview_bill, lookup_price, check_ncci,\nsearch_policy, explain_flags,\nrecent_reviews, get_review"]
   end
 
   MC["MCP clients\nClaude Desktop, Cursor, Inspector"]
@@ -22,6 +22,7 @@ flowchart TB
   EXTRACT[("data/processed\nCMS geo rates 2023/2024\nNCCI practitioner PTP/MUE")]
   SAMPLES[("data/samples\nHCPCS II / ICD-10-CM samples,\nbilling-rule passages,\nsynthetic bills for e2e tests")]
   MODEL[("models/flag_classifier.joblib")]
+  NEON[("Neon Postgres memory\noptional, only with DATABASE_URL\nreviews table: metadata only\nLangGraph checkpoints: redacted state")]
   DL["scripts/download_data.py\ngeo CSVs + NCCI zips to data/raw"]
 
   subgraph planned["Planned / not built"]
@@ -47,3 +48,6 @@ flowchart TB
   G --> MODEL
   DL --> EXTRACT
   DL -.->|"optional, not used by the app"| MRF
+  RR -.->|"one review row, no bill text"| NEON
+  G -.->|"PostgresSaver checkpoint per step"| NEON
+  MCP -.->|"recent_reviews, get_review"| NEON

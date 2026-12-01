@@ -64,6 +64,9 @@ def apply_streamlit_secrets() -> None:
         "OPENAI_BASE_URL",
         "OPENAI_API_BASE",
         "OPENAI_MODEL",
+        # Optional Neon Postgres memory
+        "DATABASE_URL",
+        "NEON_DATABASE_URL",
         # LangSmith
         "LANGSMITH_API_KEY",
         "LANGCHAIN_API_KEY",

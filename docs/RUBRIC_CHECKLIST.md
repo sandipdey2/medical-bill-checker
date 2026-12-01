@@ -19,15 +19,15 @@ Status key:
 
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
-| System explanation | Accurately explain the Project 7 system, how components interact, intended purpose | FINAL_REPORT §1 (purpose and scope), §2 (three front doors: Streamlit, FastAPI and the MCP server `billcheck/mcp_server.py`; node table, data, MLOps); README "MCP server" (tools, run commands, client config); `tests/test_mcp_server.py` lists the MCP tools and calls each one offline; [ARCHITECTURE.md](ARCHITECTURE.md) §1–7; code `billcheck/agents.py` `build_graph()`; `tests/test_architecture_graph.py` checks that the documented nodes match the compiled graph; `screenshots/01-app-streamlit-cloud-llm.png`, `02-app-local-sample-bill-llm.png`, `03-app-local-line-review-letter-llm.png`, `10-api-analyze-json-fields.png`, `11-api-flagged-vs-clean-bill.png` | In repo |
+| System explanation | Accurately explain the Project 7 system, how components interact, intended purpose | FINAL_REPORT §1 (purpose and scope), §2 (three front doors: Streamlit, FastAPI and the MCP server `billcheck/mcp_server.py`; node table, data, MLOps); README "MCP server" (tools, run commands, client config); `tests/test_mcp_server.py` lists the MCP tools and calls each one offline; optional Neon Postgres memory (§2, README "Memory (Neon Postgres)", ARCHITECTURE 6.2: LangGraph `PostgresSaver` checkpoints + metadata-only `reviews` table shared by all three front doors, `tests/test_memory.py`, live `tests/test_memory_neon.py`); [ARCHITECTURE.md](ARCHITECTURE.md) §1–7; code `billcheck/agents.py` `build_graph()`; `tests/test_architecture_graph.py` checks that the documented nodes match the compiled graph; `screenshots/01-app-streamlit-cloud-llm.png`, `02-app-local-sample-bill-llm.png`, `03-app-local-line-review-letter-llm.png`, `10-api-analyze-json-fields.png`, `11-api-flagged-vs-clean-bill.png` | In repo |
 | Integration across capstone projects (≥ 3) | Each prior project's contribution and the rationale | FINAL_REPORT §3: **four** projects, P2 statistics, P3 classification, P5 generative, P6 agentic RAG (plus IHDS design patterns), each with files and rationale; README "Earlier capstones reused"; [proposal.md §8](proposal.md#8-reuse-of-earlier-capstones) | In repo |
-| Technical decision justification | Tradeoffs, limitations, alternatives | FINAL_REPORT §4: 13 decisions, each with the alternative considered and the cost accepted (including direct tool calls in the graph vs exposing them over MCP, and the MCP auth surface); "Design decisions and alternatives" under every section of ARCHITECTURE.md; `params.yaml` comments | In repo |
+| Technical decision justification | Tradeoffs, limitations, alternatives | FINAL_REPORT §4: 14 decisions, each with the alternative considered and the cost accepted (including direct tool calls in the graph vs exposing them over MCP, the MCP auth surface, and Neon serverless Postgres vs SQLite / in-memory for memory: scale-to-zero, branching, network dependency); "Design decisions and alternatives" under every section of ARCHITECTURE.md; `params.yaml` comments | In repo |
 
 ## Ethical and responsible AI reasoning
 
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
-| Ethical awareness | Industry-relevant risks: bias, misuse, transparency, accountability, safety | FINAL_REPORT §5 risk table: misleading financial claims, hallucinated numbers, PHI, misuse/injection, geographic bias, transparency, accountability, IP | In repo |
+| Ethical awareness | Industry-relevant risks: bias, misuse, transparency, accountability, safety | FINAL_REPORT §5 risk table: misleading financial claims, hallucinated numbers, PHI, misuse/injection, geographic bias, transparency, accountability, data retention and stored PHI (Neon memory), IP | In repo |
 | Ethical reasoning and safeguards | Safeguards tied to the actual design, not generic | Each risk in §5 names its code path and test: `billcheck/safety.py` (guard, redaction) with `tests/test_safety.py`, `tests/test_extract.py`; `billcheck/reviewer.py` and `config.FORBIDDEN_PHRASES`/`DISCLAIMER` with `tests/test_reviewer.py`; allow-listed logs with `tests/test_logging.py`, `tests/test_observability.py`; masked LLM errors with `tests/test_llm_errors.py`; quality gate with `tests/test_quality_gate.py`. "How ethics changed the design" paragraph in §5; [ARCHITECTURE.md §7](ARCHITECTURE.md#7-safety-layers); `docs/diagrams/07_safety_layers.png`; `screenshots/05-app-home-disclaimer.png` | In repo |
 
 ## Evaluation, reflection and judgment
@@ -42,7 +42,7 @@ Status key:
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
 | Responsiveness during defense | Answers grounded in the implementation, analysis and paper: design choices, integration, ethics, limitations, deployment | All answers can be traced to FINAL_REPORT §2–§7 and the files they cite. Real-world deployment considerations are in §7. Limitations are in §6, SUBMISSION.md and each ARCHITECTURE.md section | In repo (source material); delivery is **Author action** |
-| Professional readiness | Skills showcased (technical, analytical, ethical, communication) and future improvements | FINAL_REPORT §7 skills table, next steps (including auth on the MCP HTTP transport) and deployment requirements | In repo |
+| Professional readiness | Skills showcased (technical, analytical, ethical, communication) and future improvements | FINAL_REPORT §7 skills table, next steps (including auth on the MCP HTTP transport, a Neon memory retention policy and row-level security) and deployment requirements | In repo |
 
 ## Accuracy checks performed for this submission (2026-11-30)
 
@@ -57,3 +57,12 @@ Status key:
 - The Streamlit app was checked with `mcp` blocked from import (Streamlit AppTest: no exceptions; a sample review rendered). `mcp` is in `requirements-mcp.txt`, not `requirements.txt`.
 - `pytest -m "not vocareum"`: 81 passed, 1 skipped (Prefect not installed on the build box), 2 live tests deselected. `ruff check .`: clean.
 - Not verified: use inside Claude Desktop or Cursor, and the HTTP transport has no authentication.
+
+## Neon Postgres memory check (2026-12-01)
+
+- `billcheck/memory.py` adds optional memory in Neon serverless Postgres, off unless `DATABASE_URL` / `NEON_DATABASE_URL` is set: LangGraph `PostgresSaver` checkpoints (one thread per review; inspect with `thread_state` / `thread_history`, resume with `agents.resume_review`) and a metadata-only `reviews` table written by the Streamlit app, FastAPI and the MCP server. Read back by the Streamlit "Recent reviews" expander, `GET /reviews`, and the MCP tools `recent_reviews` and `get_review`.
+- Neon project `billcheck-memory` (Postgres 17, AWS us-west-2, free plan). Tables: `reviews`, `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`.
+- Live: `pytest -m neon` 4 passed (schema; review row written and read back with no test PHI; 9-checkpoint thread inspected and raw checkpoint rows checked for PHI; thread paused before `writer` and resumed from Neon). FastAPI, MCP and Streamlit (AppTest) were also run against the database. The build box allows only HTTPS egress, so it reached Neon through Neon's WebSocket proxy (443) via a local bridge; direct port-5432 access (as on a laptop or Streamlit Cloud) was not tested from the box.
+- Offline: `pytest -m "not vocareum"`: 92 passed, 2 skipped (the live Neon module without `DATABASE_URL`; Prefect not installed on the build box), 2 live tests deselected. `ruff check .`: clean. Every non-`neon` test runs with `BILLCHECK_MEMORY=0`. The Streamlit app was checked with no database configured (AppTest: no exceptions, no memory expander).
+- Not verified: memory on Streamlit Community Cloud (the `DATABASE_URL` secret has not been added there) and on the author's Mac.
+

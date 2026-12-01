@@ -52,3 +52,6 @@ def _isolate_optional_services(monkeypatch, request):
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
         monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+    if request.node.get_closest_marker("neon") is None:
+        # Offline tests never touch a database, even if .env or the shell has DATABASE_URL.
+        monkeypatch.setenv("BILLCHECK_MEMORY", "0")
