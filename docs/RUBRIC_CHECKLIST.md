@@ -4,7 +4,7 @@ Maps every criterion of the final project rubric to where it is covered in this 
 
 Status key:
 - **In repo**: the repository contains the material.
-- **Author action**: it can only be done by the author (presentation upload, live delivery).
+
 
 ## Communication and presentation
 
