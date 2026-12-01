@@ -6,7 +6,7 @@
 **Working name:** BillCheck  
 **Allowed model:** gpt-4o-mini via Vocareum only
 
-This proposal describes a system that will actually be built. Stretch items are marked as stretch. A prior reviewer penalized overclaiming, so claims here are limited to what the public data, the licensing rules, and a six-week build can support.
+This proposal describes a system that will actually be built. Stretch items are marked as stretch.
 
 **Implementation note.** The shipped system is documented in [ARCHITECTURE.md](ARCHITECTURE.md) and the README. Several items were implemented differently than the original design below: the `planner` node is a deterministic closed tool list and does **not** call an LLM (extraction, not planning, may use gpt-4o-mini); retrieval queries are built from flags in Python, not by the LLM; the flag-classifier threshold is chosen on the training set (≈ 0.4057 in the committed `models/flag_classifier_meta.json`), not a fixed 0.5; MLflow and Evidently run only when those packages are installed; the LLM-as-judge is optional, env-gated on a key, and never replaces the rule reviewer. Lookups use a committed, descriptor-free extract of the official CMS 2023/2024 geography-and-service files and the practitioner NCCI PTP/MUE tables (sample tables remain only as a fallback); a full CMS warehouse and hospital MRFs are not built. The classifier is trained on real CMS rows, not synthetic bills. Final results are in [FINAL_REPORT.md](FINAL_REPORT.md).
 
