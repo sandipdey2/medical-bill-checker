@@ -6,6 +6,7 @@ It does **not** determine what a patient owes, detect fraud, or give legal, medi
 
 **Author:** Sandip Dey  
 **Final report (seven defense sections):** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) · **Rubric checklist:** [docs/RUBRIC_CHECKLIST.md](docs/RUBRIC_CHECKLIST.md)  
+**Final capstone notebook (step by step):** [notebooks/BillCheck_Final_Capstone.ipynb](notebooks/BillCheck_Final_Capstone.ipynb) · [HTML](notebooks/BillCheck_Final_Capstone.html)  
 **Allowed model:** gpt-4o-mini only (via an OpenAI-compatible API, for example Vocareum). Without a key the app still runs in template mode.
 
 ## Users
