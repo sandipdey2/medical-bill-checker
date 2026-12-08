@@ -1,6 +1,6 @@
 target-version = "py312"
 line-length = 120
-extend-exclude = [".venv*", "mlruns", "dvc-storage"]
+extend-exclude = [".venv*", "mlruns", "dvc-storage", "notebooks"]
 
 [lint]
 select = ["E", "F", "W"]
