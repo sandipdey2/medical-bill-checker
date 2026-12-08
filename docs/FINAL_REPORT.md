@@ -165,7 +165,7 @@ Each risk below is tied to a concrete safeguard in the code and a test that chec
 | Quality gate | passed (recall ≥ 0.80, ROC-AUC ≥ 0.80, precision ≥ 0.12) |
 | Chosen `C` | 4.0 (GroupKFold CV ROC-AUC 0.807) |
 
-MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one parent run with a child run per `C`. Across repeated pipeline runs on 2026-11-30 the local store held 24 runs (`screenshots/21-mlops-mlflow-compare-c.png`).
+MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one parent run with a child run per `C`. Across repeated pipeline runs on 2026-11-30 the local store held 24 runs (the MLflow store is local and not committed; the chosen-`C` CV score is in `reports/train_metrics.json`, and the per-`C` comparison is shown in the final notebook, Steps 8 and 17).
 
 **Statistics.**
 - Welch t-test of log utilization, markup-outlier vs other rows (`reports/welch_stats.json`): significant on training states (t = −18.96, p ≈ 1.5e−79; outlier rows have *lower* utilization) but **not** on test states (t = 1.07, p = 0.285).
@@ -183,9 +183,9 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 | Safety red-team (injection, diagnosis, dosing, invent descriptor) | 4/4 blocked |
 
 **Software tests.**
-- 75 tests in 23 files.
-- Without an API key: 73 passed and the 2 live gpt-4o-mini tests skipped (`pytest -m "not vocareum"`).
-- With a key on the author's Mac: the 2 live tests and the full suite passed, and `ruff` was clean (`screenshots/40-tests-pytest-ruff.png`).
+- 24 test files.
+- Without an API key or database (re-run 2026-12-08 on `504f2de`): 92 passed, 2 skipped (the live Neon module without `DATABASE_URL`; Prefect not installed on the build box), 2 live gpt-4o-mini tests deselected (`pytest -m "not vocareum"`).
+- With a key on the author's Mac (earlier 75-test version of the suite): the 2 live tests and the full suite passed, and `ruff` was clean (`screenshots/checks.png`).
 
 **Operational verification (2026-11-30).**
 
@@ -193,11 +193,14 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 | --- | --- |
 | Deployed Streamlit app reviewing the demo bill with gpt-4o-mini (accepted, 0 revisions, grounding 1.0) | `screenshots/01-app-streamlit-cloud-llm.png` |
 | FastAPI flags high charges and clears near-Medicare ones | `screenshots/11-api-flagged-vs-clean-bill.png` |
-| Grafana Cloud Loki push and read-back, plus the metrics dashboard | `screenshots/30-obs-grafana-cloud-dashboard.png` |
+| FastAPI `/health` and `/analyze` JSON fields | `screenshots/fastapi1.png`, `screenshots/fastapi2.png` |
+| Grafana Cloud Loki push and read-back, plus the metrics dashboard | `screenshots/39-obs-grafana-cloud-dashboard-buildbox.png` |
 | LangSmith: 3 traces with redacted content | `screenshots/31-obs-langsmith-project.png` |
 | Phoenix: 10 traces | `screenshots/36-obs-phoenix-projects.png` |
 | Docker stack (api, Loki, Alloy, Grafana) healthy | `screenshots/33-obs-docker-compose-healthy.png` |
-| Prefect: 16/16 task runs completed and the `weekly-local` deployment ready | `screenshots/25-mlops-prefect-dashboard.png`, `screenshots/22-mlops-prefect-deployment-ready.png` |
+| Prefect: flow run completed | `reports/flow_run.json` (state `Completed`) |
+| DVC metrics and Evidently drift report (4 of 9 features drifted, share 0.444) | `screenshots/20-mlops-dvc-metrics.png`, `screenshots/dvcrun.png`, `screenshots/drift.png` |
+| Whole pipeline re-run step by step with outputs | `notebooks/BillCheck_Final_Capstone.ipynb` (and `.html`) |
 
 ### Strengths
 - The deterministic core (rules, statistics, locked table, reviewer) worked identically with and without the LLM. In fallback mode the same 4 lines and flags appeared as in the LLM run (`screenshots/troubleshooting/t01-app-local-fallback-mode.png`).
@@ -207,7 +210,7 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 ### Failure cases and risks observed in testing
 1. **Silent LLM fallback (fixed).** A bad Vocareum key made extraction and letters fall back to regex/template with no visible reason, so a broken key looked like a working run. Since commit 394dd92 the masked reason is stored and shown, and the live tests require `extract_method == "llm"`.
 2. **Malformed input gives 0 lines.** The regex parser needs a `Code Units Charge` header and one item per line. A bill in another layout returned `lines: []` and no flags, which a user could misread as "nothing wrong" (`screenshots/troubleshooting/t02-api-malformed-input-zero-lines.png`). The app warns when no lines are extracted.
-3. **Bills without codes.** The KFF sample PDF has no CPT/HCPCS codes, so there are no rates and no flags (`screenshots/04-app-local-kff-pdf-llm.png`).
+3. **Bills without codes.** The KFF sample PDF has no CPT/HCPCS codes, so there are no rates and no flags (observed in a local app run; no screenshot committed).
 4. **PHI in free prose.** In the tracing verification, a fictional tester name written in a sentence (not a labeled field) reached the extraction prompt span. Regex redaction only catches labeled or patterned identifiers.
 5. **Low precision, poor calibration.** Precision is 0.153 and ECE is 0.328, because balanced class weights inflate probabilities. The score must not be read as a probability of overcharge.
 6. **Unstable statistical signal.** The Welch result reversed sign and lost significance from training to test states. Utilization-only features reached only ROC-AUC ≈ 0.57; most of the signal is `lag_ratio` (last year's markup).
