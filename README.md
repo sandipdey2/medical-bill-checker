@@ -360,7 +360,7 @@ What was verified (2026-12-01, Linux build box, Python 3.12, Neon project `billc
 
 Run evidence captured on 2026-11-30 (deployed app, FastAPI, DVC, LangSmith, Phoenix, Grafana, Docker compose stack) is in [`screenshots/`](screenshots/). Its [README](screenshots/README.md) lists what each image shows and the numbers visible in it.
 
-**These screenshots predate the 2026-12-15 round and are stale for the app UI:** they do not show the photo/scan tab, the router queue with the triage brief and assigned reviewer, the HITL suggestion, the extraction self-check, the patient summary and payer letter, the bill chat or the agent sidebar. No new screenshots were captured (the build box has no interactive browser); the headless AppTest runs in `tests/test_app_flow.py` and the executed notebook are the evidence for this round.
+**App UI (2026-12-15):** [`screenshots/02-app-cloud-router-triage.png`](screenshots/02-app-cloud-router-triage.png) to [`07-app-cloud-summary-agent-ncci.png`](screenshots/07-app-cloud-summary-agent-ncci.png) are the author's Streamlit Cloud captures of the current UI with gpt-4o-mini: the router queue with the triage brief and assigned reviewer, the extraction self-check, the critic table, the human-in-the-loop pause and suggestion, the LLM-as-a-judge result for that run, the patient summary, call script and payer letter, and the agent sidebar. The other screenshots are from 2026-11-30; 01 still shows the bill input and line review table. Screenshots of a local run are still to come. The headless AppTest runs in `tests/test_app_flow.py` and the executed notebook are further evidence for this round.
 
 ## Tests
 
