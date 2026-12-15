@@ -5,7 +5,7 @@ Educational tool that reads an itemized hospital or professional bill (plain tex
 It does **not** determine what a patient owes, detect fraud, or give legal, medical, or insurance advice. Flags mean “review this line.”
 
 **Author:** Sandip Dey  
-**Final report (seven defense sections):** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) · **Rubric checklist:** [docs/RUBRIC_CHECKLIST.md](docs/RUBRIC_CHECKLIST.md)  
+**Synthesis paper (APA 7 references):** [module_summary.pdf](module_summary.pdf) (source: [docs/module_summary.md](docs/module_summary.md)) · **Final report (seven defense sections):** [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) · **Rubric checklist:** [docs/RUBRIC_CHECKLIST.md](docs/RUBRIC_CHECKLIST.md)  
 **Final capstone notebook (step by step):** [notebooks/BillCheck_Final_Capstone.ipynb](notebooks/BillCheck_Final_Capstone.ipynb) · [HTML](notebooks/BillCheck_Final_Capstone.html)  
 **Allowed model:** gpt-4o-mini only (via an OpenAI-compatible API, for example Vocareum). Without a key the app still runs in template mode.
 
@@ -106,6 +106,8 @@ Every feature below is real gpt-4o-mini code (via `billcheck/llm.py` → LangCha
 | 16 | Triage brief (may only raise priority) + round-robin reviewer | `triage` node |
 
 LangChain pieces used: `ChatOpenAI`, `ChatPromptTemplate` (including multimodal `image_url` messages), LCEL pipes, `with_structured_output`, `StrOutputParser`, `PydanticOutputParser`, `RunnableParallel`, `RunnableBranch`, `RunnableLambda`, `with_fallbacks`, `@tool` / `StructuredTool`, a custom `BaseRetriever`, `get_usage_metadata_callback`, LangGraph `StateGraph` / `interrupt()` / `Command` / checkpointers, and the prebuilt `create_react_agent`. The critic stays on Pydantic AI.
+
+**Dependency note: Pydantic AI (critic).** The critic (`billcheck/critic.py`) is the only component built on Pydantic AI. It needs `pydantic-ai-slim[openai]==2.31.1`, which is pinned in `requirements.txt`, the single runtime file read by `pip install -r requirements.txt`, by `requirements-dev.txt` and `requirements-mcp.txt` (through `-r`), by the `Dockerfile` and by Streamlit Community Cloud. The slim package with only the `openai` extra is used so that no other model provider is installed; 2.31.x is the newest line that still works with openai 2.x (`langchain-openai` 1.0.x needs `openai<3`). The import is guarded: `pydantic_ai` is imported lazily inside `build_agent()`, and `critique()` catches any failure (missing package, bad key, provider error) and returns the deterministic rule critic with `source: "rules_fallback"` and the masked error. Without a key the critic always takes the rules path, so the app does not need Pydantic AI at import time. A clean Python 3.12 install of `requirements.txt` imports `pydantic_ai` 2.31.1 and `pip check` reports no broken requirements (2026-12-15).
 
 Key live numbers (gpt-4o-mini via Vocareum, 2026-12-15): one full review of the notebook's sample bill with every feature on took 41.4 s (Step 11 timing; 41.0 s in the Step 11A cost cell), 10,986 tokens (8,877 in, 2,109 out) and about $0.0026 at list price (critic not counted). `llm_eval`: gpt-4o-mini extraction code match 0.917 on 10 bills / 24 lines; full-pipeline letters judge mean 4.65 / 5 (n = 4, pass rate 1.0); LLM-written synthetic bills: planted issue detected 0.8 (4 of 5; the planted "clean" bill tripped a price rule). Offline (heuristic) judge mean on the 8 template letters: 4.875. See "Values verified against" below.
 

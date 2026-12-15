@@ -2,7 +2,7 @@
 
 Author: Sandip Dey. Companion to the README and `docs/proposal.md`.
 
-The final report, organised by the seven defense sections, is [FINAL_REPORT.md](FINAL_REPORT.md), and the final rubric traceability matrix is [RUBRIC_CHECKLIST.md](RUBRIC_CHECKLIST.md). This document maps the build requirements to files in this repository, summarizes each module, records the flag-classifier model card, and states limitations of what was actually built.
+The synthesis paper is submitted as [module_summary.pdf](../module_summary.pdf) at the repository root (source: [module_summary.md](module_summary.md); rebuilt with `python scripts/build_module_summary.py`, which needs `pip install markdown weasyprint`). It is a condensed, reflective version of the final report (about 1,850 words, seven sections) that ends with an APA 7 reference list. The final report, organised by the seven defense sections, is [FINAL_REPORT.md](FINAL_REPORT.md), and the final rubric traceability matrix is [RUBRIC_CHECKLIST.md](RUBRIC_CHECKLIST.md). This document maps the build requirements to files in this repository, summarizes each module, records the flag-classifier model card, and states limitations of what was actually built.
 
 ## Rubric-to-file map
 
@@ -18,6 +18,7 @@ The final report, organised by the seven defense sections, is [FINAL_REPORT.md](
 | LLM use (16 features) | `billcheck/llm.py` (flags), `extract.py`, `rag.py`, `router.py`, `critic.py` (Pydantic AI), `explainer.py`, `hitl_assist.py`, `writer.py`, `judge.py`, `comms.py`, `tool_agent.py`, `vision.py`, `synth_llm.py`, `llm_eval.py` | gpt-4o-mini only, through LangChain, when `OPENAI_API_KEY` (+ `OPENAI_BASE_URL`) is set; each feature has a flag, a validator and a deterministic fallback. Verified live 2026-12-15 (notebook, `pytest -m vocareum`, MCP client) |
 | Evaluation | `reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `billcheck/llm_eval.py` | Classifier metrics on held-out CMS states; llm_eval is synthetic e2e only (regex + gpt-4o-mini extraction, flag P/R, grounding, LLM judge mean 4.65 on 4 live letters, LLM-written synthetic bills, safety) |
 | Application UI / API | `app.py`, `billcheck/api.py`, `billcheck/mcp_server.py` | Streamlit in-process graph; optional FastAPI; optional MCP server (stdio / streamable HTTP, 10 tools, checked with the official SDK client) exposing the same graph and tools; photo tab, bill chat and agent in the app |
+| Synthesis paper | `module_summary.pdf`, `docs/module_summary.md`, `scripts/build_module_summary.py` | Seven-section paper with in-text citations and an APA 7 reference list; numbers copied from the final report |
 | Reproducible pipeline | `dvc.yaml`, `params.yaml`, `billcheck/mlops/` | Local DVC stages and an optional Prefect flow |
 | Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose stack (api, Loki, Alloy, Grafana) verified healthy on macOS Docker Desktop on 2026-11-30 |
 | Privacy and safety | `billcheck/safety.py`, `reviewer.py`, tests | Redaction, injection/scope block, forbidden phrases, no PHI in the repo |
