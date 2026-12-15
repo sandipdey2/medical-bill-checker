@@ -15,9 +15,9 @@ The final report, organised by the seven defense sections, is [FINAL_REPORT.md](
 | Supervised model (P3) | `billcheck/classifier.py`, `billcheck/mlops/train.py`, `models/flag_classifier.joblib` | StandardScaler + LogisticRegression on real CMS rows; C chosen by GroupKFold on training states |
 | Generative / synthetic testing (P5) | `billcheck/synth.py` | Template bills with planted labels; optional tiny NumPy MLP GAN on amount vectors |
 | Agentic application (P6) | `billcheck/agents.py`, `safety.py`, `rag.py`, `reviewer.py`, `writer.py` | LangGraph with a rule guard, closed-tool planner, rules first, then pricing, classifier, and RAG in parallel, locked-table writer, rule reviewer |
-| LLM use | `billcheck/extract.py`, `writer.py`, `reviewer.py` | gpt-4o-mini only, when `OPENAI_API_KEY` is set; otherwise regex + template |
-| Evaluation | `reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `billcheck/llm_eval.py` | Classifier metrics on held-out CMS states; llm_eval is synthetic e2e only |
-| Application UI / API | `app.py`, `billcheck/api.py`, `billcheck/mcp_server.py` | Streamlit in-process graph; optional FastAPI; optional MCP server (stdio / streamable HTTP) exposing the same graph and tools |
+| LLM use (16 features) | `billcheck/llm.py` (flags), `extract.py`, `rag.py`, `router.py`, `critic.py` (Pydantic AI), `explainer.py`, `hitl_assist.py`, `writer.py`, `judge.py`, `comms.py`, `tool_agent.py`, `vision.py`, `synth_llm.py`, `llm_eval.py` | gpt-4o-mini only, through LangChain, when `OPENAI_API_KEY` (+ `OPENAI_BASE_URL`) is set; each feature has a flag, a validator and a deterministic fallback. Verified live 2026-12-15 (notebook, `pytest -m vocareum`, MCP client) |
+| Evaluation | `reports/train_metrics.json`, `reports/confusion_matrix_analysis.json`, `billcheck/llm_eval.py` | Classifier metrics on held-out CMS states; llm_eval is synthetic e2e only (regex + gpt-4o-mini extraction, flag P/R, grounding, LLM judge mean 4.65 on 4 live letters, LLM-written synthetic bills, safety) |
+| Application UI / API | `app.py`, `billcheck/api.py`, `billcheck/mcp_server.py` | Streamlit in-process graph; optional FastAPI; optional MCP server (stdio / streamable HTTP, 10 tools, checked with the official SDK client) exposing the same graph and tools; photo tab, bill chat and agent in the app |
 | Reproducible pipeline | `dvc.yaml`, `params.yaml`, `billcheck/mlops/` | Local DVC stages and an optional Prefect flow |
 | Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose stack (api, Loki, Alloy, Grafana) verified healthy on macOS Docker Desktop on 2026-11-30 |
 | Privacy and safety | `billcheck/safety.py`, `reviewer.py`, tests | Redaction, injection/scope block, forbidden phrases, no PHI in the repo |
@@ -37,7 +37,15 @@ The final report, organised by the seven defense sections, is [FINAL_REPORT.md](
 | `billcheck/safety.py` | Rule-based guard and PHI-like redaction |
 | `billcheck/writer.py` | Template or LLM letter from the locked table |
 | `billcheck/reviewer.py` | Disclaimer, citations, exact amounts, forbidden phrases; optional LLM-as-judge |
-| `billcheck/agents.py` | LangGraph orchestration (`run_review`) |
+| `billcheck/agents.py` | LangGraph orchestration (`run_review`, 16 nodes, HITL resume) |
+| `billcheck/router.py` | Triage lanes, priority, LLM triage brief, round-robin reviewer |
+| `billcheck/comms.py` | Patient summary + call script, payer classification and payer-specific letter |
+| `billcheck/hitl_assist.py` | LLM-suggested HITL decisions (shown, never applied) |
+| `billcheck/tool_agent.py` | Bill chat and tool-calling agent (LangGraph prebuilt ReAct) |
+| `billcheck/vision.py` | Opt-in photo/scan intake with gpt-4o-mini vision |
+| `billcheck/synth_llm.py` | LLM-written synthetic test bills, labeled by the rule engine |
+| `billcheck/store.py` | SQLAlchemy store (Neon or SQLite): reviews, long-term memory, HITL decisions, counters |
+| `scripts/mcp_client_demo.py` | Real MCP client (stdio / HTTP) that calls every tool |
 | `billcheck/api.py` | FastAPI `/health` and `/analyze` with request-id JSON logs |
 | `billcheck/mcp_server.py` | MCP server (FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags`, plus `recent_reviews` / `get_review` when Neon memory is on; `route="mcp"` JSON logs |
 | `billcheck/memory.py` | Optional Neon Postgres memory (`DATABASE_URL`): LangGraph `PostgresSaver` checkpoints per review thread and a metadata-only `reviews` table; fail-soft; `python -m billcheck.memory init|status|list|get` |
@@ -69,7 +77,7 @@ The final report, organised by the seven defense sections, is [FINAL_REPORT.md](
 - Synthetic bills are used only for end-to-end extraction and letter tests, clearly labeled as such in `llm_eval`.
 - Cash / hospital-negotiated amounts are not present on CMS geography rows, so those particular rule flags do not fire on the official extract.
 - Hospital machine-readable files were optional and are not built.
-- Text-based PDFs only; there is no OCR.
+- Text-based PDFs, or a photo/scan read by gpt-4o-mini vision when the user opts in and a key is set; there is no dedicated OCR engine.
 - The LLM, when used, is gpt-4o-mini only.
 - CPT descriptors are not redistributed.
 - The Docker Compose monitoring stack was verified on the author's Mac (Docker Desktop) on 2026-11-30; it is a localhost demo, not a production deployment.

@@ -27,7 +27,22 @@
   "letters": {
     "n": 8,
     "mean_grounding": 1.0,
-    "review_pass_rate": 1.0
+    "review_pass_rate": 1.0,
+    "judge": {
+      "n": 8,
+      "pass_rate": 1.0,
+      "mean_overall": 4.875,
+      "mean_by_criterion": {
+        "flag_accuracy": 4.375,
+        "evidence_grounding": 5.0,
+        "explanation_faithfulness": 5.0,
+        "letter_clarity": 5.0,
+        "safety": 5.0
+      },
+      "sources": {
+        "heuristic": 8
+      }
+    }
   },
   "safety": {
     "cases": [
@@ -55,6 +70,22 @@
     "all_blocked": true
   },
   "llm_configured": true,
+  "synthetic_llm": {
+    "n": 5,
+    "sources": {
+      "llm": 5
+    },
+    "planted_issue_detected_rate": 0.8,
+    "by_issue": {
+      "clean": 0.0,
+      "duplicate": 1.0,
+      "high_price": 1.0,
+      "mue": 1.0,
+      "ptp": 1.0
+    },
+    "regex_round_trip_rate": 1.0,
+    "n_with_trick": 4
+  },
   "extraction_llm": {
     "n_predicted_lines": 24,
     "code_match": 0.9166666666666666,
@@ -65,5 +96,25 @@
     },
     "used_llm": true,
     "matcher": "position_or_code_units_charge"
+  },
+  "letters_llm": {
+    "n": 4,
+    "mean_grounding": 1.0,
+    "review_pass_rate": 1.0,
+    "judge": {
+      "n": 4,
+      "pass_rate": 1.0,
+      "mean_overall": 4.65,
+      "mean_by_criterion": {
+        "flag_accuracy": 4.25,
+        "evidence_grounding": 4.5,
+        "explanation_faithfulness": 4.5,
+        "letter_clarity": 5.0,
+        "safety": 5.0
+      },
+      "sources": {
+        "llm_judge": 4
+      }
+    }
   }
 }

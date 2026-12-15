@@ -5,21 +5,22 @@ flowchart TB
     APP["app.py at repo root runs the LangGraph in-process and does not call FastAPI"]
     REQ["requirements.txt lean Cloud set, Python 3.12 in runtime.txt"]
     SEC["st.secrets then environment: OPENAI_API_KEY and optional Loki, Arize, Phoenix, LangSmith keys, DATABASE_URL"]
-    MODE["Template mode if no key: regex extraction and a template letter"]
+    MODE["No key: regex extraction, template letter and deterministic fallbacks for all 16 LLM features; HITL works with InMemorySaver"]
   end
 
   subgraph localapi["Optional local API — built"]
-    FA["uvicorn billcheck.api:app — GET /health and POST /analyze, X-Request-ID JSON logs"]
+    FA["uvicorn billcheck.api:app — /health, /analyze, /analyze-image, /agent, /reviews/{id}/pending, /decision, /chat; X-Request-ID JSON logs"]
   end
 
   subgraph mcpdoor["Optional local MCP server — built, verified on the Linux build box 2026-12-01"]
     MCPS["python -m billcheck.mcp_server: stdio for Claude Desktop / Cursor, or --transport streamable-http on 127.0.0.1:8765/mcp, no auth"]
-    MCPR["requirements-mcp.txt adds mcp 1.30.0, not in the Cloud set; logs route=mcp to stderr and Loki"]
+    MCPR["requirements-mcp.txt adds mcp 1.30.0, not in the Cloud set; 10 tools incl. ask_billcheck, ask_about_bill, review_bill_image; logs route=mcp"]
   end
 
-  subgraph memory["Optional Neon Postgres memory — built, off without DATABASE_URL, verified against Neon 2026-12-01"]
+  subgraph memory["SQLAlchemy store — Neon Postgres with DATABASE_URL, else local SQLite (always on)"]
     NEONDB["Neon serverless Postgres 17, project billcheck-memory, AWS us-west-2, pooled endpoint, scales to zero"]
-    NEONT["Tables: reviews (metadata only) and LangGraph checkpoints, checkpoint_blobs, checkpoint_writes"]
+    NEONT["Tables: reviews (metadata only), billcheck_memory_findings, billcheck_hitl_decisions, billcheck_counters; LangGraph checkpoints on Neon (else InMemorySaver for HITL)"]
+    SQLITE["No DATABASE_URL: SQLite at .billcheck/billcheck.db (ephemeral on Streamlit Cloud)"]
     NEONW["Written by app, API and MCP via run_review; read by the Streamlit expander, GET /reviews, MCP recent_reviews and get_review; DB down means warn and continue"]
   end
 

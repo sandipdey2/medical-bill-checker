@@ -113,3 +113,99 @@ def documents_to_passages(docs) -> list[dict]:
         }
         for d in docs
     ]
+
+
+# ---------------------------------------------------------------------------------------------
+# LLM feature 9: query rewriting + HyDE multi-query retrieval (LangChain), with RRF fusion
+# ---------------------------------------------------------------------------------------------
+
+REWRITE_SYSTEM = (
+    "You write search queries for a small index of public CMS / NCCI billing-rule paraphrases "
+    "(price transparency, Medicare allowed amounts, NCCI procedure-to-procedure edits, medically unlikely "
+    "edits, duplicate billing, No Surprises Act good-faith estimates). Given the review flags, return 2-4 "
+    "short plain-English keyword queries (do not copy flag identifiers like HIGH_ALLOWED_RATIO) that would find the rules a reviewer needs, plus one short hypothetical passage "
+    "(HyDE) such a rule might contain. Never include patient names, account numbers or dollar amounts."
+)
+
+
+def rewrite_chain(structured_llm=None):
+    """LCEL: ChatPromptTemplate | ChatOpenAI(gpt-4o-mini).with_structured_output(PolicyQueries)."""
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from .llm import structured_model
+    from .schemas import PolicyQueries
+
+    prompt = ChatPromptTemplate.from_messages(
+        [("system", REWRITE_SYSTEM), ("human", "FLAGS AND CODES:\n{flags}\n\nBASE QUERY:\n{query}")]
+    )
+    return prompt | (structured_llm or structured_model(PolicyQueries))
+
+
+FLAG_MEANINGS = {
+    "HIGH_ALLOWED_RATIO": "billed far above the Medicare allowed amount",
+    "HIGH_ROBUST_Z": "billed amount is a statistical outlier vs typical Medicare submitted charges",
+    "ABOVE_CASH": "above the hospital's published cash price",
+    "ABOVE_MAX_NEGOTIATED": "above the highest published negotiated rate",
+    "PTP": "NCCI procedure-to-procedure bundling edit",
+    "MUE": "NCCI medically unlikely edit (units over the daily cap)",
+    "DUPLICATE": "same service billed twice",
+}
+
+
+def flags_summary(rule_result: dict) -> str:
+    rows = []
+    for row in rule_result.get("line_results") or []:
+        if row.get("flags"):
+            meaning = "; ".join(FLAG_MEANINGS.get(f, f) for f in row.get("flags") or [])
+            rows.append(f"code {row.get('code')}: {', '.join(row.get('flags') or [])} ({meaning})")
+    for key in ("ptp", "mue", "duplicates"):
+        if rule_result.get(key):
+            rows.append(f"{key}: {len(rule_result[key])} hit(s)")
+    return "\n".join(rows) or "no flags"
+
+
+def reciprocal_rank_fusion(ranked_lists: list[list[dict]], k: int = 3, c: float = 60.0) -> list[dict]:
+    """Merge several retrieval result lists (RRF). The fused score is kept in rrf_score."""
+    scores: dict[str, float] = {}
+    best: dict[str, dict] = {}
+    for results in ranked_lists:
+        for rank, p in enumerate(results):
+            rid = str(p.get("rule_id"))
+            scores[rid] = scores.get(rid, 0.0) + 1.0 / (c + rank + 1)
+            if rid not in best or float(p.get("score") or 0) > float(best[rid].get("score") or 0):
+                best[rid] = p
+    order = sorted(scores, key=lambda r: (-scores[r], r))[:k]
+    return [{**best[r], "rrf_score": round(scores[r], 5)} for r in order]
+
+
+def multi_query_retrieve(rule_result: dict, k: int = 3, *, use_llm: bool = False, structured_llm=None) -> dict:
+    """RunnableBranch: LLM-rewritten queries + HyDE passage -> retriever per query -> RRF, else the
+    deterministic single query. Always includes the deterministic query, so recall can only grow."""
+    from langchain_core.runnables import RunnableBranch, RunnableLambda
+
+    from .llm import run_config, use_feature
+
+    base = query_from_flags(rule_result)
+    retriever = policy_retriever(k=k)
+
+    def deterministic(_x) -> dict:
+        return {"query": base, "queries": [base], "passages": retrieve(base, k=k), "rewrite": "off"}
+
+    def llm_path(x) -> dict:
+        try:
+            pq = rewrite_chain(structured_llm).invoke({"flags": flags_summary(rule_result), "query": base})
+        except Exception as exc:  # fail soft to the deterministic query
+            from .llm_errors import describe_llm_error
+
+            return {**deterministic(x), "rewrite": "fallback", "error": describe_llm_error(exc)}
+        queries = [base] + [q.strip()[:200] for q in pq.queries if q and q.strip()][:4]
+        if pq.hypothetical_passage.strip():
+            queries.append(pq.hypothetical_passage.strip()[:600])
+        lists = [documents_to_passages(retriever.invoke(q)) for q in dict.fromkeys(queries)]
+        return {"query": base, "queries": list(dict.fromkeys(queries)), "passages": reciprocal_rank_fusion(lists, k=k), "rewrite": "llm"}
+
+    branch = RunnableBranch(
+        (lambda _x: use_feature("query_rewrite", use_llm, structured_llm), RunnableLambda(llm_path)),
+        RunnableLambda(deterministic),
+    )
+    return branch.invoke(rule_result, config=run_config("rag_multi_query"))

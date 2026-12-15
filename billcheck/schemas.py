@@ -54,6 +54,9 @@ class BillState(BaseModel):
     letter_error: str = ""
     review: dict[str, Any] = Field(default_factory=dict)
     judge: dict[str, Any] = Field(default_factory=dict)
+    # LLM extras: extraction self-check (planner) and patient / payer communications (comms node)
+    extract_checks: dict[str, Any] = Field(default_factory=dict)
+    comms: dict[str, Any] = Field(default_factory=dict)
     revisions: int = 0
     feedback: str = ""
     status: str = "started"
@@ -192,3 +195,74 @@ class HumanDecision(BaseModel):
     note: str = Field(default="", max_length=500)
     letter_override: str | None = Field(default=None, max_length=12000, description="Edited letter (letter stage only)")
     reviewer: str = Field(default="human", max_length=64)
+
+
+# --------------------------------------------------------------------------------------------
+# Extra LLM features (all LangChain with_structured_output targets; see billcheck/llm.py flags)
+# --------------------------------------------------------------------------------------------
+
+
+class PolicyQueries(BaseModel):
+    """RAG query rewriting: several short search queries for the policy index."""
+
+    queries: list[str] = Field(min_length=1, max_length=4, description="2-4 short keyword queries, no patient data")
+    hypothetical_passage: str = Field(default="", max_length=600, description="HyDE: a 1-3 sentence passage a matching policy rule might contain")
+
+
+class TriageBrief(BaseModel):
+    """LLM case brief for the router. It may RAISE priority one level, never lower it."""
+
+    summary: str = Field(max_length=700)
+    priority_adjustment: Literal["keep", "raise"] = "keep"
+    rationale: str = Field(default="", max_length=500)
+    questions_for_reviewer: list[str] = Field(default_factory=list, max_length=4)
+
+
+class HumanSuggestion(BaseModel):
+    """Suggested decision for the human gate. Shown to the reviewer; never applied automatically."""
+
+    suggested_dismiss_line_ids: list[str] = Field(default_factory=list)
+    suggested_note: str = Field(default="", max_length=400)
+    rationale: str = Field(default="", max_length=600)
+
+
+PayerType = Literal["medicare", "medicaid", "commercial", "self_pay", "unknown"]
+
+
+class PayerProfile(BaseModel):
+    payer_type: PayerType
+    rationale: str = Field(default="", max_length=300)
+
+
+class PatientSummary(BaseModel):
+    """Patient-friendly summary plus a phone call script (comms node)."""
+
+    headline: str = Field(max_length=200)
+    summary: str = Field(max_length=1200, description="Plain language, no new numbers, no advice")
+    next_steps: list[str] = Field(min_length=1, max_length=6)
+    call_script: list[str] = Field(min_length=2, max_length=10, description="What to say on the phone, one line each")
+
+
+class BillAnswer(BaseModel):
+    """Final answer of the bill Q&A chat / tool agent (after tool calls)."""
+
+    answer: str = Field(max_length=2000)
+    cited: list[str] = Field(default_factory=list, description="Evidence used: line ids, codes, rule ids")
+
+
+class SyntheticLine(BaseModel):
+    code: str
+    units: float = 1.0
+    charge: float
+
+
+class SyntheticBillSpec(BaseModel):
+    """An LLM-written synthetic test bill with one planted issue (llm_eval adversarial set)."""
+
+    hospital_name: str = Field(max_length=80)
+    payer_name: str = Field(default="Sample Health Plan", max_length=60)
+    service_date: str = Field(default="2026-05-01", max_length=20)
+    lines: list[SyntheticLine] = Field(min_length=1, max_length=8)
+    planted_issue: Literal["clean", "high_price", "ptp", "mue", "duplicate"]
+    planted_codes: list[str] = Field(default_factory=list)
+    trick: str = Field(default="", max_length=200, description="What makes this bill tricky for a checker")

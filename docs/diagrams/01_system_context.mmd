@@ -1,53 +1,52 @@
-%% System context for BillCheck: three front doors (Streamlit, FastAPI, MCP) to one graph and one tool set. Runtime uses the committed CMS / NCCI extract plus sample passages. Optional Neon Postgres memory when DATABASE_URL is set.
+%% System context for BillCheck: three front doors (Streamlit, FastAPI, MCP) to one LangGraph (16 nodes) and one tool set. gpt-4o-mini only (LangChain + Pydantic AI). SQLAlchemy store: Neon Postgres when DATABASE_URL is set, else local SQLite.
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
 flowchart TB
   subgraph users["Users"]
     P[Patients]
     A[Patient advocates]
     C[Small clinics]
+    H["Human reviewers\n(HITL, round-robin pool)"]
   end
 
   subgraph apps["Application entrypoints"]
-    ST["Streamlit app.py\nCommunity Cloud or local\nin-process graph"]
-    API["FastAPI billcheck.api\noptional /health and /analyze\nStreamlit does not call this"]
-    MCP["MCP server billcheck.mcp_server\noptional, stdio or streamable HTTP\nreview_bill, lookup_price, check_ncci,\nsearch_policy, explain_flags,\nrecent_reviews, get_review"]
+    ST["Streamlit app.py\npaste / PDF / photo (vision)\nHITL approval form, bill chat,\nagent-mode sidebar"]
+    API["FastAPI billcheck.api\n/analyze, /analyze-image, /agent,\n/reviews/{id}/pending, /decision, /chat"]
+    MCP["MCP server billcheck.mcp_server (10 tools)\nreview_bill, review_bill_image, ask_billcheck,\nask_about_bill, lookup_price, check_ncci,\nsearch_policy, explain_flags, recent_reviews, get_review"]
   end
 
   MC["MCP clients\nClaude Desktop, Cursor, Inspector"]
-  TOOLS["Same tool functions\nlookup_rate, evaluate_bill, retrieve"]
-
-  RR["billcheck.agents.run_review"]
-  G["LangGraph workflow"]
-  LLM["gpt-4o-mini\nonly when OPENAI_API_KEY is set"]
+  TOOLS["LangChain @tools\nlookup_price, check_ncci, search_policy\n+ PolicyRetriever (TF-IDF)"]
+  RR["billcheck.agents.run_review /\nresume_with_decision"]
+  G["LangGraph StateGraph\nPydantic BillState, 16 nodes"]
+  AG["Tool-calling agents\n(LangGraph prebuilt ReAct):\nagent mode + bill chat"]
+  LLM["gpt-4o-mini via OpenAI-compatible base URL\nLangChain ChatOpenAI (15 features)\nPydantic AI (critic)\nonly when OPENAI_API_KEY is set"]
   EXTRACT[("data/processed\nCMS geo rates 2023/2024\nNCCI practitioner PTP/MUE")]
-  SAMPLES[("data/samples\nHCPCS II / ICD-10-CM samples,\nbilling-rule passages,\nsynthetic bills for e2e tests")]
+  SAMPLES[("data/samples\nbilling-rule passages,\nsample rates, synthetic bills")]
   MODEL[("models/flag_classifier.joblib")]
-  NEON[("Neon Postgres memory\noptional, only with DATABASE_URL\nreviews table: metadata only\nLangGraph checkpoints: redacted state")]
-  DL["scripts/download_data.py\ngeo CSVs + NCCI zips to data/raw"]
-
-  subgraph planned["Planned / not built"]
-    MRF["Hospital MRF warehouse\n(optional, not built)"]
-  end
+  STORE[("SQLAlchemy store\nNeon Postgres (DATABASE_URL) or SQLite\nreviews, long-term memory findings,\nHITL decisions, round-robin counter")]
+  CK[("LangGraph checkpointer\nPostgresSaver (Neon) or InMemorySaver\nneeded for interrupt()")]
 
   P --> ST
   A --> ST
   C --> ST
+  H -->|approve / dismiss / edit / reject| ST
+  H -.-> API
   P -.-> API
-  A -.-> API
-  C -.-> API
   MC -.-> MCP
   ST --> RR
   API --> RR
-  MCP -->|review_bill| RR
-  MCP -->|"lookup_price, check_ncci, search_policy"| TOOLS
-  G --> TOOLS
+  MCP --> RR
+  ST --> AG
+  API --> AG
+  MCP --> AG
   RR --> G
-  G -->|"extract and letter, key present"| LLM
+  G --> TOOLS
+  AG --> TOOLS
+  G -->|"extract x2, query rewrite, triage brief, critic,\nexplain, HITL suggestion, letter, judge, comms"| LLM
+  AG --> LLM
   TOOLS --> EXTRACT
   TOOLS --> SAMPLES
   G --> MODEL
-  DL --> EXTRACT
-  DL -.->|"optional, not used by the app"| MRF
-  RR -.->|"one review row, no bill text"| NEON
-  G -.->|"PostgresSaver checkpoint per step"| NEON
-  MCP -.->|"recent_reviews, get_review"| NEON
+  RR -->|"review row, memory findings, no bill text"| STORE
+  G -->|"recall memory, round-robin cursor"| STORE
+  G -.->|"checkpoint per super-step"| CK

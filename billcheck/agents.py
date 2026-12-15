@@ -10,8 +10,7 @@ from langgraph.types import interrupt
 
 from .classifier import score_rows
 from .config import apply_streamlit_secrets, load_dotenv_if_present, max_revisions
-from .extract import Bill, extract_bill
-from .rag import query_from_flags
+from .extract import Bill
 from .reviewer import review as review_letter
 from .rules import evaluate_bill
 from .safety import inspect
@@ -53,12 +52,12 @@ def safety_guard(state: BillState) -> dict[str, Any]:
 def planner(state: BillState) -> dict[str, Any]:
     """ReWOO-style plan. Deterministic (closed tool list); an LLM is not required."""
     plan = [
-        "extract_bill",
+        "extract_bill_self_consistency",
         "lookup_rates_by_code_number",
         "compute_z_scores",
         "apply_ptp_mue_price_rules",
         "score_classifier",
-        "retrieve_billing_rules",
+        "rewrite_queries_and_retrieve_billing_rules",
         "route_by_flag_type_and_priority",
         "recall_long_term_memory",
         "critic_review_findings",
@@ -67,16 +66,19 @@ def planner(state: BillState) -> dict[str, Any]:
         "draft_letter_from_locked_table",
         "rule_review",
         "llm_judge_rubric",
+        "patient_summary_call_script_payer_letter",
     ]
     use_llm = bool(state.get("use_llm"))
     # Prefer already-redacted text so a PDF is not re-read raw into the LLM.
     text = state.get("redacted_text") or state.get("raw_text") or ""
-    bill = extract_bill(
+    from .extract import extract_with_checks
+
+    bill, checks = extract_with_checks(
         text=text or None,
         pdf_path=None if str(text).strip() else (state.get("pdf_path") or None),
         use_llm=use_llm,
     )
-    return {"plan": plan, "bill": bill.model_dump(), "status": "planned"}
+    return {"plan": plan, "bill": bill.model_dump(), "extract_checks": checks, "status": "planned"}
 
 
 def pricing_agent(state: BillState) -> dict[str, Any]:
@@ -124,14 +126,13 @@ def rag_agent(state: BillState) -> dict[str, Any]:
     rules = state.get("rule_findings")
     if not rules:
         raise RuntimeError("rag requires rule_findings computed by the rules node")
-    # LCEL: flags -> query -> LangChain retriever (TF-IDF index) -> passage dicts
-    from langchain_core.runnables import RunnableLambda
+    # LCEL RunnableBranch: with the LLM, gpt-4o-mini rewrites the flags into 2-4 queries + a HyDE passage,
+    # each goes through the LangChain PolicyRetriever (TF-IDF) and the lists are fused (RRF). Without it,
+    # flags -> deterministic query -> retriever.
+    from .rag import multi_query_retrieve
 
-    from .rag import documents_to_passages, policy_retriever
-
-    chain = RunnableLambda(query_from_flags) | policy_retriever(k=3) | RunnableLambda(documents_to_passages)
-    passages = chain.invoke(dict(rules))
-    return {"rag_findings": {"query": query_from_flags(rules), "passages": passages, "retriever": "langchain:PolicyRetriever(tfidf)"}}
+    out = multi_query_retrieve(dict(rules), k=3, use_llm=bool(state.get("use_llm")))
+    return {"rag_findings": {**out, "retriever": "langchain:PolicyRetriever(tfidf)" + ("+multi_query_rrf" if out.get("rewrite") == "llm" else "")}}
 
 
 def _build_locked(state: BillState) -> dict:
@@ -235,7 +236,7 @@ def _route_safety(state: BillState) -> str:
 def triage(state: BillState) -> dict[str, Any]:
     """Router node: build the locked table, recall long-term memory, route by content and priority."""
     from . import store
-    from .router import route
+    from .router import assign_reviewer, llm_triage, route
 
     locked = _build_locked(state)
     codes = [str(r.get("code")) for r in locked.get("lines") or [] if r.get("flags")]
@@ -244,7 +245,14 @@ def triage(state: BillState) -> dict[str, Any]:
     else:
         recall = {"provider_key": store.provider_key(locked.get("hospital_name")), "backend": store.backend(), "hits": []}
     decision = route(locked, recall)
-    return {"locked": locked, "routing": decision.model_dump(), "memory_recall": recall}
+    checks = state.get("extract_checks") or {}
+    if checks.get("agree") is False:  # self-consistency: the two extraction samples disagree
+        decision.reasons.append("extraction samples disagree (self-consistency check)")
+        decision.requires_human = True
+    # LLM feature 16: case brief, may only raise priority; then round-robin reviewer assignment
+    decision, brief = llm_triage(decision, checks, use_llm=bool(state.get("use_llm")))
+    routing = {**decision.model_dump(), "llm_brief": brief, "assigned_reviewer": assign_reviewer(decision)}
+    return {"locked": locked, "routing": routing, "memory_recall": recall}
 
 
 def _route_triage(state: BillState) -> str:
@@ -323,6 +331,12 @@ def human_gate(state: BillState) -> dict[str, Any]:
         "items": _human_items(state),
         "instructions": "Approve to draft the letter. List line ids in dismiss_line_ids to drop false-positive flags. approved=false stops the review.",
     }
+    # LLM feature 11: a suggested decision for the reviewer (shown, never applied automatically)
+    from .hitl_assist import suggest_flags_decision
+
+    payload["suggestion"] = suggest_flags_decision(payload["items"], use_llm=bool(state.get("use_llm")))
+    payload["assigned_reviewer"] = routing.get("assigned_reviewer")
+    payload["llm_brief"] = (routing.get("llm_brief") or {}).get("summary")
     decision = HumanDecision.model_validate(interrupt(payload) or {})
     record = {"required": True, "requested": True, **decision.model_dump(exclude={"letter_override"})}
     if not decision.approved:
@@ -378,7 +392,7 @@ def _route_judge(state: BillState) -> str:
         return "writer"
     if status == "escalate":
         return "escalate"
-    return "finalize"
+    return "comms"
 
 
 def escalate(state: BillState) -> dict[str, Any]:
@@ -396,6 +410,10 @@ def escalate(state: BillState) -> dict[str, Any]:
         "judge": {k: (state.get("judge") or {}).get(k) for k in ("scores", "rationales", "mean", "passed", "source")},
         "instructions": "Approve as is, approve with letter_override (edited letter), or approved=false to reject.",
     }
+    from .hitl_assist import suggest_letter_note
+
+    payload["suggestion"] = suggest_letter_note(payload["letter"], payload["review"]["issues"], state.get("judge"), use_llm=bool(state.get("use_llm")))
+    payload["assigned_reviewer"] = (state.get("routing") or {}).get("assigned_reviewer")
     decision = HumanDecision.model_validate(interrupt(payload) or {})
     human = {**(state.get("human_decision") or {}), "letter": {"requested": True, "reason": reason, **decision.model_dump(exclude={"letter_override"}), "edited": bool((decision.letter_override or "").strip())}}
     if not decision.approved:
@@ -409,6 +427,17 @@ def escalate(state: BillState) -> dict[str, Any]:
         passages = (state.get("rag_findings") or {}).get("passages") or []
         out.update({"letter": letter, "letter_source": "human_edited", "review": review_letter(letter, locked, passages, use_judge=False)})
     return out
+
+
+def comms_node(state: BillState) -> dict[str, Any]:
+    """Patient summary + phone call script (LLM feature 13) and a payer-specific letter variant (10).
+    Runs after the letter is accepted (judge pass) or a human approved an escalated letter."""
+    if state.get("status") in ("rejected_by_human", "blocked") or not (state.get("letter") or "").strip():
+        return {}
+    from .comms import build_comms
+
+    return {"comms": build_comms(state.get("locked") or {}, state.get("bill") or {}, state.get("explanations"),
+                                 state.get("routing"), use_llm=bool(state.get("use_llm")))}
 
 
 def finalize(state: BillState) -> dict[str, Any]:
@@ -427,7 +456,8 @@ def build_graph(checkpointer=None, interrupt_before: list[str] | None = None):
     triage -(clean bill)-> writer            triage -(flagged)-> critic -> explainer -> human_gate
     human_gate -(approved / not needed)-> writer      human_gate -(rejected)-> finalize
     writer -> reviewer -(revise)-> writer | -(cap)-> escalate | -(accepted)-> judge
-    judge -(pass)-> finalize | -(low score)-> writer | -(low score at cap)-> escalate -> finalize
+    judge -(pass)-> comms | -(low score)-> writer | -(low score at cap)-> escalate -> comms
+    comms (patient summary, call script, payer letter; skipped when rejected) -> finalize
 
     checkpointer (memory.checkpointer()'s PostgresSaver or an InMemorySaver) makes every super-step
     durable per thread_id and is required for the human-in-the-loop interrupts (hitl=True)."""
@@ -446,6 +476,7 @@ def build_graph(checkpointer=None, interrupt_before: list[str] | None = None):
     graph.add_node("reviewer", reviewer_agent)
     graph.add_node("judge", judge_node)
     graph.add_node("escalate", escalate)
+    graph.add_node("comms", comms_node)
     graph.add_node("finalize", finalize)
 
     graph.add_edge(START, "safety_guard")
@@ -462,8 +493,9 @@ def build_graph(checkpointer=None, interrupt_before: list[str] | None = None):
     graph.add_conditional_edges("human_gate", _route_human, {"writer": "writer", "finalize": "finalize"})
     graph.add_edge("writer", "reviewer")
     graph.add_conditional_edges("reviewer", _route_review, {"writer": "writer", "judge": "judge", "escalate": "escalate"})
-    graph.add_conditional_edges("judge", _route_judge, {"writer": "writer", "escalate": "escalate", "finalize": "finalize"})
-    graph.add_edge("escalate", "finalize")
+    graph.add_conditional_edges("judge", _route_judge, {"writer": "writer", "escalate": "escalate", "comms": "comms"})
+    graph.add_edge("escalate", "comms")
+    graph.add_edge("comms", "finalize")
     graph.add_edge("finalize", END)
     if checkpointer is None and not interrupt_before:
         return graph.compile()
@@ -579,6 +611,26 @@ def _usage_handler():
     return _Counting()
 
 
+# Recent full results (in-process, newest last) so the bill Q&A chat (API / MCP) can talk about a review
+# by id. Holds redacted graph state only; never persisted.
+_RECENT: dict[str, dict] = {}
+_RECENT_MAX = 50
+
+
+def remember_result(result: dict) -> None:
+    rid = str(result.get("review_id") or result.get("thread_id") or "")
+    if not rid:
+        return
+    _RECENT.pop(rid, None)
+    _RECENT[rid] = result
+    while len(_RECENT) > _RECENT_MAX:
+        _RECENT.pop(next(iter(_RECENT)))
+
+
+def recent_result(review_id: str) -> dict | None:
+    return _RECENT.get(str(review_id))
+
+
 def run_review(
     text: str = "",
     pdf_path: str | None = None,
@@ -682,6 +734,7 @@ def run_review(
         store.record_review(event, result, route=source or route, thread_id=tid)
         if result.get("status") != "awaiting_human":
             result["memory_saved"] = store.remember_findings(result, rid)
+        remember_result(result)
     finally:
         request_id_var.reset(token)
     return result
@@ -724,6 +777,7 @@ def resume_with_decision(thread_id: str, decision: dict | HumanDecision | None =
     store.record_review(event, result, route=source, thread_id=tid, upsert=True)
     if result.get("status") != "awaiting_human":
         result["memory_saved"] = store.remember_findings(result, tid)
+    remember_result(result)
     return result
 
 

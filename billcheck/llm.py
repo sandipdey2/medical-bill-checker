@@ -13,7 +13,49 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from .config import model_name, openai_api_key, openai_base_url
+from .config import llm_configured, model_name, openai_api_key, openai_base_url, params_section
+
+# Extra LLM features (params.yaml llm_features). Each one has a deterministic offline fallback.
+FEATURE_DEFAULTS: dict[str, Any] = {
+    "self_consistency": True,   # second extraction sample + diff (planner)
+    "query_rewrite": True,      # multi-query policy retrieval (rag node)
+    "triage_brief": True,       # LLM case brief, may only raise priority (triage node)
+    "hitl_suggestion": True,    # suggested dismissals / note for the human gate
+    "payer_letter": True,       # payer-specific letter variant (comms node)
+    "patient_summary": True,    # patient summary + phone call script (comms node)
+    "chat": True,               # multi-turn bill Q&A (app / API / MCP)
+    "agent": True,              # tool-calling agent mode (API / MCP)
+    "vision_intake": True,      # photo / scanned bill intake (gpt-4o-mini vision)
+    "agent_max_steps": 6,
+    "synth_llm_bills": 4,       # llm_eval: LLM-written synthetic bills
+}
+
+
+def feature_cfg() -> dict[str, Any]:
+    return {**FEATURE_DEFAULTS, **params_section("llm_features")}
+
+
+def feature_on(name: str) -> bool:
+    """A feature flag from params.yaml llm_features. BILLCHECK_LLM_FEATURES=off turns all extras off;
+    BILLCHECK_LLM_FEATURES_OFF=a,b turns off named ones."""
+    import os
+
+    if os.environ.get("BILLCHECK_LLM_FEATURES", "").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    off = {x.strip() for x in os.environ.get("BILLCHECK_LLM_FEATURES_OFF", "").split(",") if x.strip()}
+    return name not in off and bool(feature_cfg().get(name, False))
+
+
+def use_feature(name: str, use_llm: bool | None, model=None) -> bool:
+    """True when a feature should call an LLM: an injected (mock) model, or use_llm + key + flag on."""
+    if model is not None:
+        return True
+    return bool(use_llm) and llm_configured() and feature_on(name)
+
+
+def run_config(name: str, **extra: Any) -> dict[str, Any]:
+    """RunnableConfig with a stable run_name and tags so LangSmith groups every BillCheck chain."""
+    return {"run_name": f"billcheck-{name}", "tags": ["billcheck", name], **extra}
 
 
 def chat_model(temperature: float = 0.0, **kwargs: Any):

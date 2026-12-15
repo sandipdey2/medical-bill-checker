@@ -59,7 +59,7 @@ def test_export_graph_matches_compiled_graph():
         ("reviewer", "writer"),
         ("reviewer", "judge"),
         ("reviewer", "escalate"),
-        ("judge", "finalize"),
+        ("judge", "comms"),
         ("judge", "writer"),
         ("judge", "escalate"),
     }
@@ -79,7 +79,8 @@ def test_export_graph_matches_compiled_graph():
         ("critic", "explainer"),
         ("explainer", "human_gate"),
         ("writer", "reviewer"),
-        ("escalate", "finalize"),
+        ("escalate", "comms"),
+        ("comms", "finalize"),
     ):
         assert pair in got_uncond, pair
     assert ("planner", "pricing") not in got_uncond
@@ -106,7 +107,7 @@ def test_architecture_doc_lists_compiled_nodes():
         assert f"`{node}`" in text, f"docs/ARCHITECTURE.md must mention `{node}`"
     # The exact node-name sentence should list them all.
     assert all(name in text for name in (
-        "`safety_guard`, `planner`, `pricing`, `rules`, `classifier`, `rag`, `triage`, `critic`, `explainer`, `human_gate`, `writer`, `reviewer`, `judge`, `escalate`, `finalize`"
+        "`safety_guard`, `planner`, `pricing`, `rules`, `classifier`, `rag`, `triage`, `critic`, `explainer`, `human_gate`, `writer`, `reviewer`, `judge`, `escalate`, `comms`, `finalize`"
     ).split(", "))
     assert "MAX_REVISIONS = 2" in text
     assert "GROUNDING_FLOOR" in text

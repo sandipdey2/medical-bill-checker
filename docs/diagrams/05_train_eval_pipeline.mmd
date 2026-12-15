@@ -15,7 +15,7 @@ flowchart TD
   CMA["cm_analysis: confusion matrix,\nWilson intervals, 1000-bootstrap CIs,\nECE with 8 bins, optional plots"]
   WELCH["welch_stats: Welch t-test of log services\nfor y=1 vs y=0, not the label ratio"]
   DRIFT["drift_stats: 2023 vs 2024 CMS geo\non overlapping keys; PSI first,\nlarge-n KS may be significant"]
-  EVAL["llm_eval: synthetic bills only\nextraction, planted-flag P/R,\ngrounding, safety red-team"]
+  EVAL["llm_eval: synthetic bills only\nextraction (regex + gpt-4o-mini), planted-flag P/R,\ngrounding, LLM-judge rubric,\nLLM-written synthetic bills, safety red-team"]
 
   GEO24 --> JOIN
   GEO23 --> JOIN

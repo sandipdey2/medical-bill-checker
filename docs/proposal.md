@@ -8,7 +8,9 @@
 
 This proposal describes a system that will actually be built. Stretch items are marked as stretch.
 
-**Implementation note.** The shipped system is documented in [ARCHITECTURE.md](ARCHITECTURE.md) and the README. Several items were implemented differently than the original design below: the `planner` node is a deterministic closed tool list and does **not** call an LLM (extraction, not planning, may use gpt-4o-mini); retrieval queries are built from flags in Python, not by the LLM; the flag-classifier threshold is chosen on the training set (≈ 0.4057 in the committed `models/flag_classifier_meta.json`), not a fixed 0.5; MLflow and Evidently run only when those packages are installed; the LLM-as-judge is optional, env-gated on a key, and never replaces the rule reviewer. Lookups use a committed, descriptor-free extract of the official CMS 2023/2024 geography-and-service files and the practitioner NCCI PTP/MUE tables (sample tables remain only as a fallback); a full CMS warehouse and hospital MRFs are not built. The classifier is trained on real CMS rows, not synthetic bills. Final results are in [FINAL_REPORT.md](FINAL_REPORT.md).
+**Update (15 December 2026).** The final round extends LLM use to **16 gpt-4o-mini features, all through LangChain** (the critic uses Pydantic AI), each with a feature flag, an output validator and a deterministic fallback: self-consistent extraction, query rewrite + HyDE for retrieval, a triage brief (may only raise priority) with a round-robin human reviewer, LLM-suggested HITL decisions, a `comms` node (patient summary + call script, payer-specific letter), bill chat, a tool-calling agent, opt-in photo intake with vision, LLM-written synthetic test bills, plus the earlier extraction, critic, explanations, letter, judge and evaluation judge. The graph now has 16 nodes; the MCP server has 10 tools. Tool *choice* in the review graph is still a fixed list, and every number is still computed in Python. Results are in [FINAL_REPORT.md](FINAL_REPORT.md) §2 and §6.
+
+**Implementation note.** The shipped system is documented in [ARCHITECTURE.md](ARCHITECTURE.md) and the README. Several items were implemented differently than the original design below: the `planner` node is a deterministic closed tool list and does **not** let an LLM choose tools (its LLM use is extraction, now self-consistent); retrieval queries start from the flags in Python and gpt-4o-mini rewrites them (since 2026-12-15); the flag-classifier threshold is chosen on the training set (≈ 0.4057 in the committed `models/flag_classifier_meta.json`), not a fixed 0.5; MLflow and Evidently run only when those packages are installed; the LLM-as-judge is optional, env-gated on a key, and never replaces the rule reviewer. Lookups use a committed, descriptor-free extract of the official CMS 2023/2024 geography-and-service files and the practitioner NCCI PTP/MUE tables (sample tables remain only as a fallback); a full CMS warehouse and hospital MRFs are not built. The classifier is trained on real CMS rows, not synthetic bills. Final results are in [FINAL_REPORT.md](FINAL_REPORT.md).
 
 ## Contents
 
@@ -71,11 +73,18 @@ The Integrative Healthcare Diagnostic System (IHDS) confined the LLM to the writ
 | Step | Role of gpt-4o-mini | What remains deterministic |
 | --- | --- | --- |
 | Bill extraction | Map messy PDF or text into a JSON schema | Schema validation; PDF text layer via a parser |
-| Planning | Not used. The `planner` node records a fixed closed tool list; it does not call an LLM. | All routing and the tool sequence are ordinary Python |
+| Extraction check | Two samples in parallel, diffed (self-consistency) | Diff against each other and the regex parser |
+| Planning | Not used for tool choice. The `planner` node records a fixed closed tool list. | The tool sequence is ordinary Python |
+| Triage | A short brief that may only raise a line's priority | Lanes, priority score, round-robin reviewer |
 | Specialists | Not used for arithmetic | Price, NCCI, and stats tools run in code, in parallel |
-| Evidence | Not used. The retrieval query is built from rule flags in Python (`query_from_flags`). | Retrieved passages and citations come from the TF-IDF index |
+| Evidence | Rewrites the flags into 2-4 queries plus a HyDE passage (since 2026-12-15) | Retrieved passages and citations come from the TF-IDF index; fusion by reciprocal rank |
+| Supervision and explanation | Critic (Pydantic AI) grades each flag; explainer writes grounded explanations | Flags cannot be added or removed; amounts must match the locked table |
+| Human in the loop | Suggests a decision for the reviewer | Only a person decides; nothing is applied automatically |
 | Writing | Findings narrative and appeal letter | All dollar figures, ratios, and edit IDs are injected from tool output and cannot be edited by the model |
 | Judging | LLM-as-judge scores faithfulness and required letter elements | A separate rule reviewer checks disclaimer, citations, exact figures, forbidden phrases, and a grounding floor |
+| Patient communication | Patient summary + call script; payer-specific letter | Validators on amounts and forbidden phrases; rule reviewer on the letter |
+| Interaction | Bill chat and a tool-calling agent (ReAct) | Safety guard on every question; tools compute the facts |
+| Intake and testing | Opt-in photo intake (vision); LLM-written synthetic bills | Bills are reviewed by the same graph; synthetic labels come from the rule engine |
 
 The only allowed model is gpt-4o-mini via Vocareum. Calls use temperature 0. Where the API accepts a seed, the seed is fixed (42), following the IHDS practice. The project will not call any other foundation model.
 
@@ -265,7 +274,7 @@ Both sources are imperfect. Rule labels can disagree with what a payer would adj
 
 ## 6. Architecture
 
-The runtime is a LangGraph. The safety guard, planner, tools, flag rules, and rule-based reviewer are ordinary Python. gpt-4o-mini is used for extraction, writing, and optional judging when a key is set — not for planning or retrieval queries.
+The runtime is a LangGraph. The safety guard, planner, tools, flag rules, and rule-based reviewer are ordinary Python. gpt-4o-mini is used (when a key is set) in 16 bounded roles listed in §2 — never for tool choice or arithmetic. As built, the graph has 16 nodes: safety_guard, planner, rules, pricing, classifier, rag, triage, critic, explainer, human_gate, writer, reviewer, judge, escalate, comms, finalize (see [ARCHITECTURE.md §2](ARCHITECTURE.md#2-langgraph-agent-graph)).
 
 **Figure 1. BillCheck agent graph.**
 
@@ -301,6 +310,13 @@ The runtime is a LangGraph. The safety guard, planner, tools, flag rules, and ru
 | Writer | LLM | `billcheck/writer.py` | Findings and draft letter from the locked number table |
 | Reviewer | Rules + LLM | `billcheck/reviewer.py` | Exact-number and disclaimer checks, grounding, LLM-as-judge |
 | Finalize | Rules | `billcheck/agents.py` | Template fallback, human-review flag, response package |
+| Router / triage (built) | Rules + LLM brief | `billcheck/router.py` | Lanes, priority, memory recall, triage brief, round-robin reviewer |
+| Critic and explainer (built) | Pydantic AI / LLM | `billcheck/critic.py`, `billcheck/explainer.py` | Grade and explain each flag |
+| Human gate and escalate (built) | Person + LLM suggestion | `billcheck/agents.py`, `billcheck/hitl_assist.py` | `interrupt()` / resume |
+| Judge (built) | LLM | `billcheck/judge.py` | Rubric scores; revise or escalate |
+| Comms (built) | LLM | `billcheck/comms.py` | Patient summary, call script, payer letter |
+| Chat and agent (built) | LLM + tools | `billcheck/tool_agent.py` | Bill Q&A and tool-calling agent |
+| Vision intake (built) | LLM | `billcheck/vision.py` | Opt-in photo/scan to bill text |
 | Synthetic bills | Generator | `billcheck/synth.py` | Structured bills with injected, labeled issues |
 
 **Locked number table (the LLM may quote, not edit).** For each line: billed amount, units, hospital gross, cash, min/max negotiated, matched payer-specific rate if any, 10th/median/90th allowed amounts if present in a 2026 MRF, Medicare average submitted / allowed / paid (with year, geography, and place of service), simplified PFS or Addendum B reference if computed, ratios, z-scores, PTP pairs, MUE values, and the rule IDs that fired.
@@ -434,7 +450,7 @@ Secrets (Vocareum, Arize, any later cloud credentials) stay in untracked env fil
 | Maryland and other OPPS exclusions | Do not use the outpatient PUF for excluded hospitals; prefer PFS and hospital MRFs |
 | Image-only or scanned PDFs | Version 1 supports text-based PDFs; OCR is stretch |
 | gpt-4o-mini extraction errors | Schema validation, one retry, line-level confidence, and evaluation on a hand-made set |
-| Planner invents tools or steps | The planner is a fixed Python list; it does not call an LLM and cannot add tools |
+| Planner invents tools or steps | The planner is a fixed Python list; no LLM chooses tools in the review graph (the separate Q&A agent can only call three read-only tools, max 6 steps) |
 | Writer alters numbers | Locked table + rule reviewer that rejects any mismatch |
 | Scope creep (full official pricer, national MRF warehouse, production Azure) | Called out as stretch; version 1 stays local and reference-based |
 

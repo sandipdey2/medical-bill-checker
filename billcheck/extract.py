@@ -186,14 +186,17 @@ _EXTRACT_SYSTEM = (
 )
 
 
-def extraction_chain(structured_llm=None):
-    """LCEL: ChatPromptTemplate | ChatOpenAI(gpt-4o-mini).with_structured_output(Bill)."""
+def extract_prompt():
     from langchain_core.prompts import ChatPromptTemplate
 
+    return ChatPromptTemplate.from_messages([("system", _EXTRACT_SYSTEM), ("human", "TEXT:\n{text}")])
+
+
+def extraction_chain(structured_llm=None, *, temperature: float = 0.0, seed: int = 42):
+    """LCEL: ChatPromptTemplate | ChatOpenAI(gpt-4o-mini).with_structured_output(Bill)."""
     from .llm import structured_model
 
-    prompt = ChatPromptTemplate.from_messages([("system", _EXTRACT_SYSTEM), ("human", "TEXT:\n{text}")])
-    return prompt | (structured_llm or structured_model(Bill, seed=42))
+    return extract_prompt() | (structured_llm or structured_model(Bill, temperature=temperature, seed=seed))
 
 
 def _extract_llm_json(text: str) -> Bill:
@@ -211,13 +214,9 @@ def _extract_llm_json(text: str) -> Bill:
     return (prompt | chat_model(seed=42) | parser).invoke({"text": text})
 
 
-def _extract_llm(text: str) -> Bill:
-    try:
-        bill = extraction_chain().invoke({"text": text})
-        bill = bill if isinstance(bill, Bill) else Bill.model_validate(bill)
-    except Exception:
-        bill = _extract_llm_json(text)
-    bill.extract_method = "llm"
+def _finish_llm_bill(bill, method: str = "llm") -> Bill:
+    bill = bill if isinstance(bill, Bill) else Bill.model_validate(bill)
+    bill.extract_method = method
     for i, line in enumerate(bill.lines, start=1):
         if not line.line_id:
             line.line_id = f"L{i}"
@@ -225,6 +224,88 @@ def _extract_llm(text: str) -> Bill:
     if not bill.lines:
         raise ValueError("LLM returned no line items")
     return bill
+
+
+def _extract_llm(text: str) -> Bill:
+    try:
+        bill = extraction_chain().invoke({"text": text})
+        bill = bill if isinstance(bill, Bill) else Bill.model_validate(bill)
+    except Exception:
+        bill = _extract_llm_json(text)
+    return _finish_llm_bill(bill)
+
+
+def _line_keys(bill: Bill) -> list[tuple]:
+    return sorted((ln.code, round(float(ln.units), 2), round(float(ln.charge), 2)) for ln in bill.lines)
+
+
+def diff_bills(a: Bill, b: Bill) -> list[str]:
+    """Line-level differences between two extractions (code / units / charge multiset) plus header fields."""
+    from collections import Counter
+
+    ka, kb = Counter(_line_keys(a)), Counter(_line_keys(b))
+    out = [f"only_in_first:{c} x{u:g} {ch:.2f}" for (c, u, ch), n in (ka - kb).items() for _ in range(n)]
+    out += [f"only_in_second:{c} x{u:g} {ch:.2f}" for (c, u, ch), n in (kb - ka).items() for _ in range(n)]
+    for field in ("service_date", "state"):
+        va, vb = str(getattr(a, field) or "").strip(), str(getattr(b, field) or "").strip()
+        if va and vb and va != vb:
+            out.append(f"{field}_differs")
+    return out
+
+
+def extract_with_checks(text: str | None = None, pdf_path: str | Path | None = None, use_llm: bool | None = None,
+                        *, chains: tuple | None = None) -> tuple[Bill, dict]:
+    """Self-consistency extraction (LLM feature 8).
+
+    Two gpt-4o-mini samples run in parallel (LCEL RunnableParallel; the second at temperature 0.4 with
+    another seed) and are compared line by line, and against the deterministic regex parse. The
+    disagreement report goes into state.extract_checks and the router sends a disagreeing bill to a
+    human. With the flag or the LLM off this is exactly extract_bill (one sample, checks={samples: 1})."""
+    from .llm import run_config, use_feature
+
+    source = extract_text_from_source(text, pdf_path)
+    if use_llm is None:
+        use_llm = llm_configured()
+    if not use_feature("self_consistency", use_llm, chains):
+        bill = extract_bill(text=source or None, use_llm=use_llm)
+        return bill, {"samples": 1, "method": bill.extract_method}
+    if not source.strip():
+        return Bill(extract_method="empty"), {"samples": 0}
+    from langchain_core.runnables import RunnableLambda, RunnableParallel
+
+    from .safety import redact
+
+    source = redact(source)
+    first, second = chains or (extraction_chain(), extraction_chain(temperature=0.4, seed=7))
+    none = RunnableLambda(lambda _x: None)
+    parallel = RunnableParallel(first=first.with_fallbacks([none]), second=second.with_fallbacks([none]))
+    out = parallel.invoke({"text": source}, config=run_config("extract_self_consistency"))
+    regex = extract_regex(source)
+    bills = []
+    for key in ("first", "second"):
+        try:
+            bills.append(_finish_llm_bill(out.get(key)) if out.get(key) is not None else None)
+        except Exception:
+            bills.append(None)
+    a, b = bills
+    if a is None and b is None:
+        regex.extract_method = "regex_fallback"
+        regex.extract_error = "self_consistency: both LLM samples failed"
+        return regex, {"samples": 2, "method": "regex_fallback", "agree": None, "diffs": []}
+    bill = a or b
+    diffs = diff_bills(a, b) if (a is not None and b is not None) else ["one_sample_failed"]
+    regex_diffs = diff_bills(bill, regex) if regex.lines else []
+    bill.extract_method = "llm_self_consistent" if not diffs else "llm_samples_disagree"
+    checks = {
+        "samples": 2,
+        "method": bill.extract_method,
+        "agree": not diffs,
+        "diffs": diffs[:12],
+        "regex_agree": (not regex_diffs) if regex.lines else None,
+        "regex_diffs": regex_diffs[:12],
+        "n_lines": len(bill.lines),
+    }
+    return bill, checks
 
 
 def extract_bill(text: str | None = None, pdf_path: str | Path | None = None, use_llm: bool | None = None) -> Bill:

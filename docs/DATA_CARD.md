@@ -35,6 +35,8 @@ Documentation pages may show an AMA license interstitial. The download script us
 
 `data/samples/` still holds public HCPCS Level II and ICD-10-CM short descriptions, paraphrased billing-rule passages, and **synthetic bills used only for end-to-end extraction and letter tests**. Sample rate / NCCI CSVs remain as a fallback when the extract is absent.
 
+**LLM-written synthetic bills (2026-12-15).** `billcheck/synth_llm.py` asks gpt-4o-mini for small fictional bills with one planted issue each (high price, PTP, MUE, duplicate, clean). Codes are restricted to the committed NCCI/rate tables, descriptions are replaced with neutral text (no CPT descriptors), labels come from the rule engine, and only summary metrics are saved in `reports/llm_eval.json` (`synthetic_llm`: n = 5, planted issue detected 0.8). They are generated at evaluation time and never committed as data. Photos used in tests and the notebook are rendered from the fictional sample bill; no real bill images are used or stored.
+
 ## Classifier table (derived, also committed)
 
 - Unit: one (state, code, place-of-service) row present in both 2023 and 2024, restricted to US states, DC, Puerto Rico, Guam, and the Virgin Islands.

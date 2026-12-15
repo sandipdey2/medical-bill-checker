@@ -11,7 +11,7 @@ Status key:
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
 | Presentation structure and clarity | 15-minute talk covering all seven sections, understandable to technical and non-technical audiences | FINAL_REPORT §1–§7 follow the seven sections in order. Appendix A gives the slide-by-slide outline and timing. Plain-language problem statement in §1; technical detail in §2/§4 and [ARCHITECTURE.md](ARCHITECTURE.md) | In repo (outline); **Author action**: deck follows the same order |
-| Professional communication | Clear, concise, organised; visuals support understanding | Diagrams in [`docs/diagrams/`](diagrams/) (system context, agent graph, data pipeline, review sequence, train/eval, deployment, safety layers); evaluation plots in `reports/*.png`; run evidence in `screenshots/` | In repo; delivery is **Author action** |
+| Professional communication | Clear, concise, organised; visuals support understanding | Diagrams in [`docs/diagrams/`](diagrams/) (system context, agent graph, data pipeline, review sequence, train/eval, deployment, safety layers, memory and HITL, LLM features data flow; all re-rendered 2026-12-15); evaluation plots in `reports/*.png`; run evidence in `screenshots/` | In repo; delivery is **Author action** |
 | Time management | Within 15 minutes, no section omitted | FINAL_REPORT Appendix A: seven sections, 14 minutes plus 1 minute buffer | Plan in repo; **Author action** to rehearse |
 | Presentation submission | Presentation file uploaded on the Submit Project page before the defense (triggers the Calendly email) | Not a repository item | **Author action** |
 
@@ -44,13 +44,13 @@ Status key:
 | Responsiveness during defense | Answers grounded in the implementation, analysis and paper: design choices, integration, ethics, limitations, deployment | All answers can be traced to FINAL_REPORT §2–§7 and the files they cite. Real-world deployment considerations are in §7. Limitations are in §6, SUBMISSION.md and each ARCHITECTURE.md section | In repo (source material); delivery is **Author action** |
 | Professional readiness | Skills showcased (technical, analytical, ethical, communication) and future improvements | FINAL_REPORT §7 skills table, next steps (including auth on the MCP HTTP transport, a Neon memory retention policy and row-level security) and deployment requirements; NB Steps 19 and 21–22 | In repo |
 
-## Accuracy checks performed for this submission (2026-11-30)
+## Accuracy checks performed for this submission (2026-11-30) — historical; test counts superseded by the 2026-12-15 check
 
 - All metrics in FINAL_REPORT, SUBMISSION.md, DATA_CARD.md and README were checked against the committed `reports/*.json`, `models/flag_classifier_meta.json` and `data/processed/prepare_summary.json`.
 - `pytest -m "not vocareum"`: 73 passed, 2 live tests deselected. `ruff check .`: clean.
 - No secrets, `.env` files or real patient bills are committed.
 
-## MCP server check (2026-12-01)
+## MCP server check (2026-12-01) — historical; test counts superseded by the 2026-12-15 check
 
 - `billcheck/mcp_server.py` (official `mcp` SDK 1.30.0, FastMCP) exposes `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags` and the `billcheck://flags`, `billcheck://disclaimer`, `billcheck://model-card` resources. Each tool wraps existing code (`run_review`, `lookup_rate`, `evaluate_line`, `evaluate_bill`, `retrieve`).
 - Verified on the Linux build box (Python 3.12): `tests/test_mcp_server.py` (9 tests, in-memory SDK client, offline); a stdio client launching `python -m billcheck.mcp_server` listed the 5 tools and 3 resources and called `lookup_price` and `review_bill`; a streamable-HTTP client on `127.0.0.1:8765/mcp` called `check_ncci` and `search_policy`; `route="mcp"` log lines were written to stderr.
@@ -58,7 +58,7 @@ Status key:
 - `pytest -m "not vocareum"`: 81 passed, 1 skipped (Prefect not installed on the build box), 2 live tests deselected. `ruff check .`: clean.
 - Not verified: use inside Claude Desktop or Cursor, and the HTTP transport has no authentication.
 
-## Neon Postgres memory check (2026-12-01)
+## Neon Postgres memory check (2026-12-01) — historical; test counts superseded by the 2026-12-15 check
 
 - `billcheck/memory.py` adds optional memory in Neon serverless Postgres, off unless `DATABASE_URL` / `NEON_DATABASE_URL` is set: LangGraph `PostgresSaver` checkpoints (one thread per review; inspect with `thread_state` / `thread_history`, resume with `agents.resume_review`) and a metadata-only `reviews` table written by the Streamlit app, FastAPI and the MCP server. Read back by the Streamlit "Recent reviews" expander, `GET /reviews`, and the MCP tools `recent_reviews` and `get_review`.
 - Neon project `billcheck-memory` (Postgres 17, AWS us-west-2, free plan). Tables: `reviews`, `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`.
@@ -66,9 +66,18 @@ Status key:
 - Offline: `pytest -m "not vocareum"`: 92 passed, 2 skipped (the live Neon module without `DATABASE_URL`; Prefect not installed on the build box), 2 live tests deselected. `ruff check .`: clean. Every non-`neon` test runs with `BILLCHECK_MEMORY=0`. The Streamlit app was checked with no database configured (AppTest: no exceptions, no memory expander).
 - Not verified: memory on Streamlit Community Cloud (the `DATABASE_URL` secret has not been added there) and on the author's Mac.
 
-## Final notebook and link check (2026-12-08, HEAD `504f2de`)
+## Final notebook and link check (2026-12-08, HEAD `504f2de`) — historical; test counts superseded by the 2026-12-15 check
 
 - Final notebook added: [`notebooks/BillCheck_Final_Capstone.ipynb`](../notebooks/BillCheck_Final_Capstone.ipynb) and its [HTML export](../notebooks/BillCheck_Final_Capstone.html). Its numbers match the committed reports: held-out ROC-AUC 0.8087, recall 0.8227, precision 0.1530 at threshold 0.4057, `C` = 4.0 (CV ROC-AUC 0.8074), gpt-4o-mini extraction 0.917 (`reports/train_metrics.json`, `reports/llm_eval.json`).
 - `pytest -m "not vocareum"` with no API key or database: 92 passed, 2 skipped, 2 live tests deselected.
 - Screenshot references in this file and FINAL_REPORT now point only to files that exist in `screenshots/`; shots that were never committed were removed or replaced by the committed equivalent.
 
+## Final LLM round check (2026-12-15) — current
+
+- 16 gpt-4o-mini features, all through LangChain (critic on Pydantic AI), each with a flag, validator and offline fallback: see README "Maximum LLM use" and ARCHITECTURE §2. Graph: 16 nodes (new `comms` node).
+- Offline (`pytest -m "not vocareum and not neon"`, no key, no database): 153 passed, 2 skipped, 6 deselected on Python 3.12.16 and on Python 3.11.18. `ruff check .`: clean.
+- Live (`pytest -m vocareum`, gpt-4o-mini via Vocareum): 6 passed, 1 skipped.
+- Real MCP client (`scripts/mcp_client_demo.py`, official SDK client, server as a separate process): 10 tools; stdio offline 14/14, stdio live 14/14, streamable HTTP live 14/14 checks. `tests/test_mcp_client_stdio.py` runs the stdio client in the offline suite.
+- Streamlit: headless `/_stcore/health` ok with no key/DB; `tests/test_app_flow.py` (AppTest: review → HITL approval → chat → agent) passes offline, and the same flow ran live with every LLM section rendered and no exception.
+- Live `python -m billcheck.llm_eval`: gpt-4o-mini extraction code match 0.917 (10 bills, 24 lines); LLM letters judge mean 4.65 (n = 4, pass 1.0); LLM synthetic bills planted-issue detection 0.8 (n = 5); offline heuristic judge 4.875 (n = 8); regex extraction 1.0; flag recall 1.0 / precision 0.561; safety 4/4.
+- Notebook executed live (0 errors): full review 41.4 s; 10,986 tokens, about $0.0026 per review (critic not counted). Outputs scanned: no API key, no `sk-` / `voc-` tokens; the only `postgres://` and `Bearer` strings are in printed source code, not credentials.

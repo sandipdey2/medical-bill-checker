@@ -154,3 +154,98 @@ def route(locked: dict, recall: dict | None = None) -> RouteDecision:
         requires_human=any(not r.startswith("pattern") for r in reasons),
         reasons=reasons,
     )
+
+
+
+# ---------------------------------------------------------------------------------------------
+# LLM feature 16: LLM-assisted triage (case brief; may only RAISE priority) + round-robin assignment
+# ---------------------------------------------------------------------------------------------
+
+BRIEF_SYSTEM = (
+    "You are the triage lead of a medical-bill review team. You get the router's deterministic queue "
+    "(flags, lanes, priority, dollar impact, long-term-memory repeats) and the extraction self-check. "
+    "Write a 2-4 sentence case brief for the human reviewer and up to 3 questions they should check. "
+    "You may set priority_adjustment='raise' ONLY when the evidence shows a risk the score misses "
+    "(e.g. several independent coding edits on one bill, an extraction disagreement, or a repeated "
+    "pattern); otherwise 'keep'. You can never lower priority. Never say the patient was overcharged; "
+    "do not compute new dollar amounts."
+)
+
+
+def brief_chain(structured_llm=None):
+    """LCEL: ChatPromptTemplate | ChatOpenAI(gpt-4o-mini).with_structured_output(TriageBrief)."""
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from .llm import structured_model
+    from .schemas import TriageBrief
+
+    prompt = ChatPromptTemplate.from_messages([("system", BRIEF_SYSTEM), ("human", "ROUTER DECISION:\n{decision}\n\nEXTRACTION CHECK:\n{checks}")])
+    return prompt | (structured_llm or structured_model(TriageBrief))
+
+
+def deterministic_brief(decision: RouteDecision, checks: dict | None = None) -> dict:
+    top = decision.queue[:3]
+    parts = [f"{len(decision.queue)} flagged line(s), bill priority {decision.bill_priority}, dollar impact {decision.dollar_impact_total:.2f}."]
+    if top:
+        parts.append("Top: " + "; ".join(f"{q.line_id} {q.code} {'/'.join(q.flags)} ({q.priority})" for q in top) + ".")
+    if checks and checks.get("agree") is False:
+        parts.append("The two extraction samples disagree; confirm the line items against the bill.")
+    return {"summary": " ".join(parts), "priority_adjustment": "keep", "rationale": "", "questions_for_reviewer": [], "source": "rules"}
+
+
+def _raise_one(level: str) -> str:
+    i = PRIORITY_ORDER.index(level)
+    return PRIORITY_ORDER[min(i + 1, len(PRIORITY_ORDER) - 1)] if level != "none" else level
+
+
+def llm_triage(decision: RouteDecision, checks: dict | None = None, *, use_llm: bool = False, structured_llm=None) -> tuple[RouteDecision, dict]:
+    """Attach a case brief. With the LLM it may raise the bill priority by one level (never lower it);
+    the deterministic score stays the floor. The result is recorded in reasons and llm_brief."""
+    import json
+
+    from .config import FORBIDDEN_PHRASES
+    from .llm import run_config, use_feature
+
+    out = decision.model_copy(deep=True)
+    brief = deterministic_brief(decision, checks)
+    if decision.path == "flagged" and use_feature("triage_brief", use_llm, structured_llm):
+        try:
+            payload = decision.model_dump(exclude={"reasons"})
+            res = brief_chain(structured_llm).invoke(
+                {"decision": json.dumps(payload, default=str)[:6000], "checks": json.dumps(checks or {}, default=str)[:1500]},
+                config=run_config("triage_brief"),
+            )
+            text = (res.summary + " " + res.rationale).lower()
+            if any(p in text for p in FORBIDDEN_PHRASES) or "overcharg" in text:
+                brief = {**brief, "source": "rules_fallback", "error": "forbidden_phrase"}
+            else:
+                brief = {**res.model_dump(), "source": "llm"}
+        except Exception as exc:
+            from .llm_errors import describe_llm_error
+
+            brief = {**brief, "source": "rules_fallback", "error": describe_llm_error(exc)}
+    if brief.get("priority_adjustment") == "raise" and out.bill_priority != "none":
+        raised = _raise_one(out.bill_priority)
+        if raised != out.bill_priority:
+            out.reasons.append(f"llm triage raised priority {out.bill_priority} -> {raised}: {str(brief.get('rationale') or '')[:160]}")
+            out.bill_priority = raised  # type: ignore[assignment]
+            if _at_least(raised, str(_cfg()["human_min_priority"])):
+                out.requires_human = True
+    out_dict = out.model_dump()
+    return RouteDecision.model_validate(out_dict), brief
+
+
+def reviewers() -> list[str]:
+    names = _cfg().get("reviewers") or ["reviewer-a", "reviewer-b"]
+    return [str(n)[:64] for n in names] or ["reviewer-a"]
+
+
+def assign_reviewer(decision: RouteDecision) -> str | None:
+    """Round-robin assignment of escalated cases across the reviewer pool (params.yaml router.reviewers).
+    The cursor is a persisted counter (store.next_counter), so assignments rotate across restarts."""
+    if not decision.requires_human:
+        return None
+    from . import store
+
+    pool = reviewers()
+    return pool[store.next_counter("hitl_round_robin") % len(pool)]

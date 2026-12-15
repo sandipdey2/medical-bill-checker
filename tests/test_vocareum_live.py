@@ -61,7 +61,7 @@ def test_live_sample_llm_letter_approved_within_revision_cap(live_llm):
     result = run_review(text=SAMPLE_BILL_TEXT, use_llm=True)
     bill = result.get("bill") or {}
     assert result.get("blocked") is not True
-    assert bill.get("extract_method") == "llm", bill.get("extract_error")
+    assert str(bill.get("extract_method")).startswith("llm"), bill.get("extract_error")  # llm_self_consistent
     assert len(bill.get("lines") or []) == 4
     assert result.get("letter_source") == "llm", result.get("letter_error") or result.get("review")
     assert result.get("status") == "accepted"
@@ -83,3 +83,58 @@ def test_live_multi_agent_llm_pipeline(live_llm, sample_bill_text):
     assert set(result["judge"]["scores"]) == {"flag_accuracy", "evidence_grounding", "explanation_faithfulness", "letter_clarity", "safety"}
     assert result["status"] in ("accepted", "human_review")
 
+
+@pytest.mark.vocareum
+def test_live_llm_feature_suite(live_llm, sample_bill_text):
+    """Self-consistency, query rewrite, triage brief, comms (payer letter + summary), chat and agent mode on gpt-4o-mini."""
+    from billcheck.agents import run_review
+    from billcheck.tool_agent import agent_query, bill_chat
+
+    result = run_review(text=sample_bill_text, use_llm=True)
+    assert result["extract_checks"]["samples"] == 2
+    assert result["rag_findings"]["rewrite"] == "llm", result["rag_findings"].get("error")
+    assert result["routing"]["llm_brief"]["source"] == "llm", result["routing"]["llm_brief"].get("error")
+    comms = result["comms"]
+    assert comms["patient_summary"]["source"] == "llm", comms["patient_summary"].get("error")
+    assert comms["payer_letter"]["source"] in ("llm", "template_fallback")
+    assert comms["payer_letter"]["review"]["passed"] is True
+    chat = bill_chat(result, "Why was line L2 flagged?", use_llm=True)
+    assert chat["source"] == "llm_agent", chat.get("error")
+    agent = agent_query("Is 80053 billed with 82040 an NCCI PTP pair?", use_llm=True)
+    assert agent["source"] == "llm_agent" and agent["tools_used"], agent.get("error")
+
+
+@pytest.mark.vocareum
+def test_live_vision_and_hitl_suggestion(live_llm, sample_bill_text):
+    """gpt-4o-mini vision reads a rendered synthetic bill image; the human gate gets an LLM suggestion."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from billcheck.agents import run_review
+    from billcheck.vision import extract_from_image
+
+    lines = sample_bill_text.strip().splitlines()
+    img = Image.new("RGB", (900, 40 + 30 * len(lines)), "white")
+    draw = ImageDraw.Draw(img)
+    for i, line in enumerate(lines):
+        draw.text((20, 20 + 30 * i), line, fill="black")
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    got = extract_from_image(buf.getvalue(), "image/png", use_llm=True)
+    assert got["source"] == "vision", got.get("error")
+    assert {"71045", "99213"} <= {ln["code"] for ln in got["bill"]["lines"]}
+
+    paused = run_review(text=sample_bill_text, use_llm=True, hitl=True)
+    assert paused["status"] == "awaiting_human"
+    assert paused["pending_human"]["suggestion"]["source"] == "llm", paused["pending_human"]["suggestion"].get("error")
+
+
+@pytest.mark.vocareum
+def test_live_synthetic_llm_bills(live_llm):
+    from billcheck.synth_llm import generate, summarize
+
+    rows = generate(3, use_llm=True)
+    summary = summarize(rows)
+    assert summary["sources"].get("llm", 0) >= 2, rows
+    assert all(r["n_lines"] >= 1 for r in rows)

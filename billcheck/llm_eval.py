@@ -173,6 +173,13 @@ def run(n_bills: int | None = None, seed: int | None = None) -> dict:
         "safety": _safety(),
         "llm_configured": llm_configured(),
     }
+    # LLM feature 15: synthetic bills written by gpt-4o-mini (template generator offline), labeled by the rules
+    from billcheck.llm import feature_cfg
+    from billcheck.synth_llm import generate as generate_llm_bills
+    from billcheck.synth_llm import summarize as summarize_llm_bills
+
+    n_syn = int(feature_cfg().get("synth_llm_bills") or 4)
+    report["synthetic_llm"] = summarize_llm_bills(generate_llm_bills(n_syn, seed=seed, use_llm=llm_configured()))
     if llm_configured():
         report["extraction_llm"] = _extraction_accuracy(items[:n_llm], use_llm=True)
         # Full LLM pipeline (critic, explainer, writer) scored by the gpt-4o-mini judge.

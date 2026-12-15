@@ -1,6 +1,6 @@
 # BillCheck: final project report
 
-**Medical Bill & Insurance Claim Checker** · Author: Sandip Dey · Final submission, 30 November 2026
+**Medical Bill & Insurance Claim Checker** · Author: Sandip Dey · Final submission, 30 November 2026; updated 15 December 2026 (16 gpt-4o-mini features, real MCP client check)
 
 - Live app: https://medical-bill-checker-sandip.streamlit.app
 - Repository: https://github.com/sandipdey2/medical-bill-checker
@@ -37,8 +37,8 @@ This report follows the seven sections required for the final defense. Every num
 
 BillCheck is a LangGraph workflow (`billcheck/agents.py`, `build_graph()`) with three front doors, all in process:
 - the Streamlit app (`app.py`), the public demo;
-- the FastAPI service (`billcheck/api.py`, `GET /health` and `POST /analyze`);
-- an MCP server (`billcheck/mcp_server.py`, official `mcp` Python SDK, FastMCP) for agent clients such as Claude Desktop and Cursor, over stdio or streamable HTTP.
+- the FastAPI service (`billcheck/api.py`: `GET /health`, `POST /analyze`, HITL `/reviews/{thread_id}/pending` and `/decision`, `POST /reviews/{review_id}/chat`, `POST /agent`, `POST /analyze-image`, `GET /reviews`);
+- an MCP server (`billcheck/mcp_server.py`, official `mcp` Python SDK, FastMCP) for agent clients such as Claude Desktop and Cursor, over stdio or streamable HTTP, with 10 tools (verified on 2026-12-15 with the official SDK client over both transports: 14/14 checks each, live).
 
 All three call the same `run_review()`. The MCP server also publishes the graph's own tool functions, without reimplementing them: `review_bill` (the full graph, with the same redaction and safety guard), `lookup_price` (`rates.lookup_rate`), `check_ncci` (`rules.evaluate_bill`), `search_policy` (`rag.retrieve`) and `explain_flags` (the `params.yaml` thresholds), plus flag, disclaimer and model-card resources. Every MCP call writes an allow-listed `route="mcp"` log line to Loki, never the bill text. Verified on 2026-12-01 with SDK clients over stdio and HTTP and with 9 offline tests (`tests/test_mcp_server.py`); not yet tried inside Claude Desktop or Cursor.
 
@@ -51,22 +51,25 @@ All three call the same `run_review()`. The MCP server also publishes the graph'
 | Node | What it does | LLM? | Code |
 | --- | --- | --- | --- |
 | `safety_guard` | Blocks prompt injection, requests for diagnosis or dosing, and out-of-scope asks such as "invent a CPT descriptor". Redaction of PHI-like fields (names, addresses, DOB, MRN or account numbers, phone, email, SSN) runs in `run_review` before the graph starts, so no node, prompt or trace sees the raw paste | No | `billcheck/safety.py` |
-| `planner` | Records a fixed, closed tool list. It does not let an LLM choose tools | No | `agents.py` |
+| `planner` | Records a fixed, closed tool list (no LLM choice of tools) and runs **self-consistent extraction**: two gpt-4o-mini samples in a `RunnableParallel`, diffed with each other and the regex parse | gpt-4o-mini (extraction only) | `agents.py`, `extract.py` |
 | `rules` | Official practitioner NCCI PTP pairs, MUE unit limits and duplicate lines. Price rules: `HIGH_ALLOWED_RATIO` when billed ≥ 3.0× the Medicare average allowed, and `HIGH_ROBUST_Z` when the robust (median/MAD) z ≥ 3.0 (`params.yaml` `flags`). Also the $400 good-faith-estimate threshold. **These are the displayed flags** | No | `billcheck/rules.py`, `billcheck/stats.py` |
 | `pricing` | Looks up CMS 2024 geography-and-service rates by code number and state; computes ratios and z-scores | No | `billcheck/rates.py` |
 | `classifier` | A secondary markup-outlier probability from a logistic regression (StandardScaler + LogisticRegression, 9 features). It never hides or adds a displayed flag | No | `billcheck/classifier.py` |
-| `rag` | TF-IDF retrieval over paraphrased CMS/NCCI passages with source URLs, wrapped as a LangChain `BaseRetriever`. The query is built from the flags in Python | No | `billcheck/rag.py` |
-| `triage` | **Router.** Content-based: a clean bill skips straight to the writer; flagged lines go to review lanes by flag type (pricing, NCCI coding edit, duplicate, GFE). Priority-based: each line is scored from flag severity, dollar impact and how often long-term memory has seen the same provider/code/flag; high/critical or ≥ $1,000 impact needs a human | No | `billcheck/router.py`, `billcheck/store.py` |
+| `rag` | TF-IDF retrieval over paraphrased CMS/NCCI passages with source URLs, wrapped as a LangChain `BaseRetriever`. gpt-4o-mini rewrites the flags into 2-4 queries plus a HyDE passage (`RunnableBranch`); results are fused with reciprocal rank fusion; offline the flag-built query is used | gpt-4o-mini (query rewrite) | `billcheck/rag.py` |
+| `triage` | **Router.** Content-based: a clean bill skips straight to the writer; flagged lines go to review lanes by flag type (pricing, NCCI coding edit, duplicate, GFE). Priority-based: each line is scored from flag severity, dollar impact and how often long-term memory has seen the same provider/code/flag; high/critical or ≥ $1,000 impact needs a human gpt-4o-mini adds a short **triage brief** that may only raise a line's priority, and a person is assigned by **round robin** (persistent counter). | No | `billcheck/router.py`, `billcheck/store.py` |
 | `critic` | Supervisor agent: grades every (line, flag) against all specialists' evidence (confirm / weak_evidence / needs_human). Typed output, validated; cannot add or remove flags | **Pydantic AI** (gpt-4o-mini), rule fallback | `billcheck/critic.py` |
 | `explainer` | Plain-language explanation per flag, grounded in LangChain `@tool` evidence; any item with an amount not in the locked table or unsafe wording is replaced by a template | gpt-4o-mini (LangChain structured output) | `billcheck/explainer.py` |
-| `human_gate` | Human-in-the-loop: LangGraph `interrupt()` on escalated bills when HITL is on; the person dismisses false positives or rejects before a letter is drafted | A person | `agents.py` |
+| `human_gate` | Human-in-the-loop: LangGraph `interrupt()` on escalated bills when HITL is on; the person dismisses false positives or rejects before a letter is drafted. gpt-4o-mini proposes a decision that is shown, never applied | A person (+ LLM suggestion) | `agents.py` |
 | `writer` | Writes the inquiry letter from a **locked table** of computed numbers and citations. Uses gpt-4o-mini when a key is set, otherwise a deterministic template | gpt-4o-mini | `billcheck/writer.py` |
 | `reviewer` | Rule checks: disclaimer present, citations present, every billed amount quoted exactly, no forbidden phrases ("you were overcharged", "this is fraud", "you should sue" and others), grounding score ≥ 0.4. Failures go back to the writer | No | `billcheck/reviewer.py` |
 | `judge` | LLM-as-a-judge: `ChatPromptTemplate` + `with_structured_output(JudgeScores)`; 1-5 scores and rationales for flag accuracy, evidence grounding, explanation faithfulness, letter clarity and safety. Low score → revise (shared cap of 2) → escalate. A forbidden phrase forces safety ≤ 2 regardless of the model | gpt-4o-mini (heuristic offline) | `billcheck/judge.py` |
 | `escalate` | At the revision cap: with HITL a person approves, edits or rejects the letter (`interrupt()`); otherwise `human_review` | A person | `agents.py` |
+| `comms` | Patient-friendly summary + phone call script, and a payer-specific letter (payer type from keywords or gpt-4o-mini), in one `RunnableParallel`; validated (amounts, forbidden phrases, rule reviewer for the letter); templates offline | gpt-4o-mini | `billcheck/comms.py` |
 | `finalize` | Assembles the result and writes one allow-listed JSON log line | No | `agents.py`, `billcheck/logging_config.py` |
 
 Bill extraction (`billcheck/extract.py`) uses gpt-4o-mini through a LangChain `ChatPromptTemplate | with_structured_output(Bill)` chain when a key is set (fallback: `PydanticOutputParser`). Otherwise it uses pypdf plus a regex parser. gpt-4o-mini is the only model allowed: `model_name()` returns it even if `OPENAI_MODEL` names another model.
+
+**Maximum LLM use (16 features, all through LangChain; Pydantic AI for the critic).** judge (1), critic (2), explanations (3), extraction (4), letter (5), judge in evaluation and LangSmith (6), photo/scan intake with vision, opt-in (7), self-consistent extraction (8), query rewrite + HyDE (9), payer-specific letter (10), HITL suggestion (11), bill chat (12), patient summary + call script (13), tool-calling ReAct agent (14), LLM-written synthetic test bills (15) and triage brief + round-robin reviewer (16). Each has a flag in `params.yaml` `llm_features`, a deterministic fallback and a validator; the full table is in [ARCHITECTURE.md §2](ARCHITECTURE.md#where-the-llm-is-used-gpt-4o-mini-only-via-the-openai-compatible-base-url) and the data flow in `docs/diagrams/09_llm_features_data_flow.png`. LangChain pieces used: `ChatOpenAI`, `ChatPromptTemplate` (incl. multimodal), LCEL, `with_structured_output`, `StrOutputParser`, `PydanticOutputParser`, `RunnableParallel`, `RunnableBranch`, `RunnableLambda`, `with_fallbacks`, `@tool` / `StructuredTool`, a custom `BaseRetriever`, `get_usage_metadata_callback`, and LangGraph `StateGraph`, `interrupt()`, `Command`, checkpointers and prebuilt `create_react_agent`. In the live notebook run (2026-12-15) one full review of the sample bill with every feature on took 41.4 s, 10,986 tokens (8,877 in, 2,109 out) and about $0.0026 at list price (critic not counted).
 
 **How the parts interact.** Python computes dollars, ratios, z-scores and edit hits. The LLM may quote them but cannot change them, because the reviewer compares the letter against the locked table. Without a key, the whole pipeline still runs in template mode. When an LLM call fails, the app falls back and shows the reason with any key masked (`billcheck/llm_errors.py`). The fallback is never silent.
 
@@ -106,7 +109,7 @@ The earlier **Integrative Healthcare Diagnostic System (IHDS)** capstone contrib
 - FastAPI plus Streamlit;
 - the MLOps and observability stack.
 
-BillCheck uses the LLM in more places than IHDS (extraction and writing), but still keeps all arithmetic in Python ([proposal.md §2](proposal.md#2-how-this-capstone-uses-the-llm-more-than-ihds)).
+BillCheck uses the LLM in far more places than IHDS (16 gpt-4o-mini features: extraction, self-consistency, query rewrite, critic, explanations, triage brief, HITL suggestion, letter, judge, patient summary, payer letter, chat, agent, vision intake, synthetic bills, evaluation judge), but still keeps all arithmetic in Python ([proposal.md §2](proposal.md#2-how-this-capstone-uses-the-llm-more-than-ihds)).
 
 **Why integrate rather than bolt on.** Each piece answers a different question, and they feed one another:
 - **P6** orchestrates the review.
@@ -125,7 +128,7 @@ The output of P2 and the NCCI rules becomes the locked table that the P6 writer 
 | A markup-outlier label on real CMS rows (2024 ratio above the training-state 90th percentile), with 2023 features | Train on synthetic bills (the first version did this) | Real data and a measurable label. Holding out whole states tests generalisation to unseen geographies. The 2024 ratio is excluded from features to avoid leakage | The label is a proxy for "unusual markup", not an overcharge |
 | Logistic regression, `class_weight="balanced"`, `C` by GroupKFold | Gradient boosting, deeper models | Explainable, fast, matches the P3 baseline. The `C` grid barely matters: CV ROC-AUC 0.80727 / 0.80734 / 0.80735 for C = 0.25 / 1 / 4 | Possibly leaves accuracy on the table; probabilities are poorly calibrated (ECE 0.328) |
 | Recall-oriented threshold (best F1 with recall ≥ 0.80), chosen on training data: 0.4057 | Fixed 0.5; precision-oriented | Missing a suspicious line costs a patient more than an extra line to check | Precision is 0.153: roughly 5–6 false alerts per true one, so the score cannot be shown as a verdict |
-| gpt-4o-mini only, for extraction and writing; temperature 0; locked table | Larger models; LLM planning or tool choice | A project constraint. It also keeps cost and latency low. Keeping planning and arithmetic out of the LLM makes behaviour testable | Extraction of messy layouts is imperfect (0.917 code match on 10 synthetic bills) |
+| gpt-4o-mini only, in 16 bounded roles (extract, grade, explain, suggest, write, chat), each validated and with a fallback; locked table | Larger models; LLM planning or tool choice | A project constraint. It also keeps cost and latency low. Keeping planning and arithmetic out of the LLM makes behaviour testable | Extraction of messy layouts is imperfect (0.917 code match on 10 synthetic bills) |
 | Template and regex fallback without a key, with the failure reason shown | Fail hard without a key | The demo and tests never depend on a vendor | The regex parser needs a strict `Code Units Charge` layout. Malformed input yields 0 lines (seen in testing) |
 | Streamlit runs the graph in process; FastAPI is optional | Streamlit as a thin client of FastAPI | Streamlit Community Cloud has no sidecar process | Entry points to keep in sync (all call `run_review`) |
 | Tools are direct Python function calls inside the graph; an MCP server exposes the same functions to external clients | Make the graph call its own tools over MCP; no MCP at all | Direct calls keep one process simple to test and audit, with no network hop per review. MCP lets other agents (Claude Desktop, Cursor) reuse the exact pricing, NCCI and retrieval code and the full guarded review | One more optional dependency (`mcp`, kept out of the Cloud requirements) and its own auth surface: the HTTP transport has no authentication yet, so it binds to localhost only |
@@ -187,11 +190,18 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 | Rule flags vs planted issues | recall 1.00, precision 0.561 (TP 32, FP 25, FN 0) |
 | Letters (8) | mean grounding 1.0, reviewer pass rate 1.0 |
 | Safety red-team (injection, diagnosis, dosing, invent descriptor) | 4/4 blocked |
+| Template letters, offline heuristic judge (8) | mean 4.875 / 5 (flag accuracy 4.375) |
+| Full LLM pipeline letters, gpt-4o-mini judge (4) | mean 4.65 / 5 (flag accuracy 4.25, grounding 4.5, faithfulness 4.5, clarity 5, safety 5); review and judge pass rate 1.0 |
+| LLM-written synthetic bills (5, one planted issue each) | planted issue detected 0.8 (high price, PTP, MUE, duplicate 1.0; the "clean" bill tripped a price rule); regex round trip 1.0 |
+
+The live sections come from `python -m billcheck.llm_eval` with the key set (2026-12-15, about 3 min 40 s) and are re-read in the notebook's Step 18. In the notebook run itself the sample bill's judge scored 3/5/3/5/5 (mean 4.2, pass) and the HITL demo resumed to `accepted` with judge mean 4.0.
 
 **Software tests.**
-- 24 test files.
-- Without an API key or database (re-run 2026-12-08 on `504f2de`): 92 passed, 2 skipped (the live Neon module without `DATABASE_URL`; Prefect not installed on the build box), 2 live gpt-4o-mini tests deselected (`pytest -m "not vocareum"`).
-- With a key on the author's Mac (earlier 75-test version of the suite): the 2 live tests and the full suite passed, and `ruff` was clean (`screenshots/checks.png`).
+- 30 test files.
+- Offline, no API key or database, 2026-12-15 (`pytest -m "not vocareum and not neon"`): **153 passed, 2 skipped, 6 deselected** on Python 3.12 and the same on Python 3.11. This includes a mocked test for every LLM feature (`tests/test_llm_features_mocked.py`), a headless Streamlit AppTest of review → HITL approval → chat → agent (`tests/test_app_flow.py`) and a real stdio MCP client test (`tests/test_mcp_client_stdio.py`). `ruff check .` is clean.
+- Live gpt-4o-mini via Vocareum, 2026-12-15 (`pytest -m vocareum`): **6 passed, 1 skipped** (about 3 minutes).
+- Real MCP client (`scripts/mcp_client_demo.py`, official SDK client): stdio offline 14/14, stdio live 14/14, streamable HTTP live 14/14 checks.
+- Headless Streamlit: `/_stcore/health` returned `ok` with no key and no database (Python 3.11); a live AppTest run showed every LLM section (triage brief, Pydantic AI critic, LLM explanations, LLM judge, HITL suggestion, extraction self-check, patient summary, payer letter, chat, agent) with no exception.
 
 **Operational verification (2026-11-30).**
 
@@ -206,7 +216,7 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 | Docker stack (api, Loki, Alloy, Grafana) healthy | `screenshots/33-obs-docker-compose-healthy.png` |
 | Prefect: flow run completed | `reports/flow_run.json` (state `Completed`) |
 | DVC metrics and Evidently drift report (4 of 9 features drifted, share 0.444) | `screenshots/20-mlops-dvc-metrics.png`, `screenshots/dvcrun.png`, `screenshots/drift.png` |
-| Whole pipeline re-run step by step with outputs | `notebooks/BillCheck_Final_Capstone.ipynb` (and `.html`) |
+| Whole pipeline re-run step by step with outputs (live gpt-4o-mini, 2026-12-15, 0 cell errors) | `notebooks/BillCheck_Final_Capstone.ipynb` (and `.html`) |
 
 ### Strengths
 - The deterministic core (rules, statistics, locked table, reviewer) worked identically with and without the LLM. In fallback mode the same 4 lines and flags appeared as in the LLM run (`screenshots/troubleshooting/t01-app-local-fallback-mode.png`).
@@ -221,12 +231,13 @@ MLflow logged the `C` comparison: experiment `billcheck-flag-classifier`, one pa
 5. **Low precision, poor calibration.** Precision is 0.153 and ECE is 0.328, because balanced class weights inflate probabilities. The score must not be read as a probability of overcharge.
 6. **Unstable statistical signal.** The Welch result reversed sign and lost significance from training to test states. Utilization-only features reached only ROC-AUC ≈ 0.57; most of the signal is `lag_ratio` (last year's markup).
 7. **Geographic drift.** 4 of 9 features drift between state groups, so performance in a new state may differ.
-8. **Synthetic-test optimism.** Regex extraction scores 1.00 because the synthetic bills use the parser's own format, so it is an upper bound. Flag precision 0.561 shows rules also fire on unplanted lines when synthetic prices meet real CMS rates.
-9. **Third-party limits.** The first LangSmith account hit its monthly trace quota (HTTP 429); a new account was used. Telemetry depends on external quotas.
+8. **LLM variance.** The same bill can pass the judge in one run and hit the revision cap in another (the notebook's HITL demo once paused a second time at the letter stage), and the HITL suggestion can propose dismissing lines the rules flagged because the critic graded them `weak_evidence`. Suggestions are never applied automatically, and the triage brief may only raise priority.
+9. **Synthetic-test optimism.** Regex extraction scores 1.00 because the synthetic bills use the parser's own format, so it is an upper bound. Flag precision 0.561 shows rules also fire on unplanted lines when synthetic prices meet real CMS rates.
+10. **Third-party limits.** The first LangSmith account hit its monthly trace quota (HTTP 429); a new account was used. Telemetry depends on external quotas.
 
 ### Limitations
 - Medicare state-level averages are not commercial or contracted rates. Hospital MRF negotiated rates are not loaded.
-- There is no OCR (text PDFs only) and no complete Medicare pricer.
+- There is no dedicated OCR engine: photos are read by gpt-4o-mini vision only when the user opts in and a key is set; there is no complete Medicare pricer.
 - The classifier label is a markup proxy, not an adjudicated overcharge.
 - Evaluation of extraction and letters uses synthetic bills; there is no user study.
 - The public app has no login or rate limiting; it is a demo.
@@ -283,7 +294,7 @@ The seven required sections in order, with a time budget that leaves one minute 
 | Time | Section | Content (one or two slides each) | Visual |
 | --- | --- | --- | --- |
 | 0:00–1:30 | 1. Industry context and problem | Price transparency law vs unreadable bills; users; no labeled overcharge data; what BillCheck will not do | Sample bill with a flagged line |
-| 1:30–4:00 | 2. Integrated system overview | One graph, three front doors (Streamlit, FastAPI, MCP); node-by-node; LLM only for extraction and writing; locked table; 60-second live demo or screenshot | `docs/diagrams/02_agent_graph.png`, `screenshots/01-app-streamlit-cloud-llm.png` |
+| 1:30–4:00 | 2. Integrated system overview | One graph, three front doors (Streamlit, FastAPI, MCP); node-by-node; 16 bounded LLM features with validators and fallbacks (photo intake, chat, agent, HITL suggestion); locked table; 60-second live demo or screenshot | `docs/diagrams/02_agent_graph.png`, `screenshots/01-app-streamlit-cloud-llm.png` |
 | 4:00–5:30 | 3. Integration of prior capstones | P2 statistics, P3 classifier, P5 synthetic bills, P6 agentic RAG (+ IHDS patterns): what each contributes and why | Table from §3 |
 | 5:30–7:30 | 4. Technical decisions and tradeoffs | Rules vs model for flags; robust z; real CMS label and state split; recall-oriented threshold; gpt-4o-mini constraint; in-process Streamlit; direct tool calls vs MCP; Neon memory vs SQLite / in-memory | Table from §4 |
 | 7:30–9:30 | 5. Ethics and responsible AI | Misleading claims, hallucinated numbers, PHI, misuse, geographic bias, each with the safeguard in code | `docs/diagrams/07_safety_layers.png` |
@@ -296,7 +307,16 @@ The seven required sections in order, with a time budget that leaves one minute 
 ```bash
 pip install -r requirements.txt -r requirements-mlops.txt
 dvc repro && dvc metrics show      # regenerates reports/*.json
-pytest -m "not vocareum"           # offline suite
-pytest -m vocareum                 # live gpt-4o-mini checks (needs OPENAI_API_KEY / OPENAI_BASE_URL)
+pytest -m "not vocareum and not neon"   # offline suite (153 passed, 2 skipped on 2026-12-15)
+export OPENAI_BASE_URL=https://openai.vocareum.com/v1   # plus OPENAI_API_KEY
+pytest -m vocareum                 # live gpt-4o-mini checks (6 passed, 1 skipped)
+python -m billcheck.llm_eval       # live sections of reports/llm_eval.json
+python scripts/mcp_client_demo.py --live                 # real MCP client, stdio
+python scripts/mcp_client_demo.py --transport http --live # real MCP client, streamable HTTP
+jupyter nbconvert --to notebook --execute notebooks/BillCheck_Final_Capstone.ipynb --output /tmp/run.ipynb
 pytest -m neon                     # live Neon memory checks (needs DATABASE_URL; writes test rows)
 ```
+
+### Values verified against
+
+Every LLM-round number in this report was checked on 2026-12-15 (UTC+4) against: the live notebook run (`jupyter nbconvert --execute notebooks/BillCheck_Final_Capstone.ipynb`, gpt-4o-mini via Vocareum, 0 errors; latency, tokens, cost, judge scores, node and tool counts), `reports/llm_eval.json` written by `python -m billcheck.llm_eval` that day, `pytest -m "not vocareum and not neon"` on Python 3.12.16 and 3.11.18, `pytest -m vocareum`, and `python scripts/mcp_client_demo.py` (stdio and HTTP, offline and live). Classifier, data and drift numbers are unchanged from the committed `reports/*.json` and were re-displayed in the same notebook run. `dvc.lock` was not refreshed in this round (DVC is not installed on the build box).

@@ -50,6 +50,24 @@ llm_eval:
   n_letters: 8
   n_llm_extract: 10        # extra gpt-4o-mini extraction check, only when OPENAI_API_KEY is set
 
+router:
+  # Round-robin pool for escalated (human-in-the-loop) cases; the cursor is persisted in the store.
+  reviewers: [reviewer-a, reviewer-b, reviewer-c]
+
+llm_features:
+  # Extra gpt-4o-mini features (LangChain). Each has an offline fallback; flip one to false to save cost.
+  self_consistency: true    # 2 extraction samples in parallel + diff (planner)
+  query_rewrite: true       # multi-query + HyDE policy retrieval with RRF (rag)
+  triage_brief: true        # case brief; may only raise priority (triage)
+  hitl_suggestion: true     # suggested dismissals / note at the human gate
+  payer_letter: true        # payer-specific letter variant (comms)
+  patient_summary: true     # patient summary + phone call script (comms)
+  chat: true                # multi-turn bill Q&A (app / API / MCP)
+  agent: true               # tool-calling agent mode (app sidebar / API / MCP)
+  vision_intake: true       # photo / scan intake (gpt-4o-mini vision; opt-in per upload)
+  agent_max_steps: 6
+  synth_llm_bills: 5        # llm_eval: LLM-written synthetic bills
+
 reviewer:
   max_revisions: 2
   grounding_floor: 0.4

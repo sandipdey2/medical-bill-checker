@@ -1,0 +1,46 @@
+%% Where gpt-4o-mini is used (16 features) and what checks every output. Python still computes every number and flag.
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
+flowchart TB
+  subgraph inputs["Inputs"]
+    TXT["bill text / text PDF"]
+    IMG["photo / scan"]
+    Q["user question"]
+  end
+  subgraph llm["gpt-4o-mini via LangChain (Pydantic AI for the critic)"]
+    F7["7 vision intake\nimage_url prompt -> Bill"]
+    F4["4 extraction\nprompt | structured(Bill)"]
+    F8["8 self-consistency\nRunnableParallel x2 + diff"]
+    F9["9 query rewrite + HyDE\nRunnableBranch -> retriever -> RRF"]
+    F16["16 triage brief\nraise-only + round robin"]
+    F2["2 critic\nPydantic AI + ModelRetry"]
+    F3["3 explainer\n@tool evidence + structured"]
+    F11["11 HITL suggestion\nids validated, shown only"]
+    F5["5 letter\nprompt | model | StrOutputParser"]
+    F1["1 judge\nrubric -> revise / escalate"]
+    F10["10 payer letter\npayer type + letter chain"]
+    F13["13 patient summary\n+ call script"]
+    F12["12 bill chat\nReAct + get_review_facts"]
+    F14["14 agent mode\nReAct + LangChain tools"]
+    F6["6 judge in llm_eval\n+ LangSmith evaluator"]
+    F15["15 synthetic bills\nSyntheticBillSpec"]
+  end
+  subgraph checks["Deterministic checks on every LLM output"]
+    V1["Pydantic schema validation"]
+    V2["amounts must be in the locked table"]
+    V3["forbidden phrases / safety guard"]
+    V4["rule reviewer on letters"]
+    V5["rules label synthetic bills"]
+    V6["fallback: regex / template / rules"]
+  end
+  IMG --> F7 --> F4
+  TXT --> F4 --> F8 --> F9 --> F16 --> F2 --> F3 --> F11 --> F5 --> F1 --> F10
+  F1 --> F13
+  Q --> F12
+  Q --> F14
+  F15 --> F6
+  F4 & F8 & F16 & F3 & F11 & F13 --> V1
+  F3 & F13 & F12 --> V2
+  F12 & F14 & F16 & F11 & F13 --> V3
+  F5 & F10 --> V4
+  F15 --> V5
+  V1 & V2 & V3 & V4 --> V6

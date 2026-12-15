@@ -78,6 +78,68 @@ def review_decision(thread_id: str, decision: HumanDecision):
     return JSONResponse(result)
 
 
+class ChatRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    history: list[dict] = Field(default_factory=list, max_length=12, description="[{role: user|assistant, content}]")
+    use_llm: bool | None = None
+
+
+class AgentRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    use_llm: bool | None = None
+
+
+class ImageRequest(BaseModel):
+    image_base64: str = Field(..., min_length=16, description="PNG/JPEG/WebP bytes, base64 (max 6 MB decoded)")
+    mime_type: str = Field(default="image/png")
+    note: str = Field(default="", max_length=300)
+    use_llm: bool | None = None
+    hitl: bool = False
+
+
+def _use_llm(flag: bool | None) -> bool:
+    from .config import llm_configured
+
+    return llm_configured() if flag is None else bool(flag)
+
+
+@app.post("/reviews/{review_id}/chat")
+def review_chat(review_id: str, body: ChatRequest):
+    """Multi-turn Q&A about a review this server ran recently (LLM tool-calling agent; offline fallback)."""
+    from .agents import recent_result
+    from .tool_agent import bill_chat
+
+    result = recent_result(review_id)
+    if result is None:
+        return JSONResponse({"detail": "review not in this server's recent results"}, status_code=404)
+    return bill_chat(result, body.question, body.history, use_llm=_use_llm(body.use_llm))
+
+
+@app.post("/agent")
+def agent(body: AgentRequest):
+    """Agent mode: gpt-4o-mini calls the LangChain tools (prices, NCCI, policy) to answer a billing question."""
+    from .tool_agent import agent_query
+
+    return agent_query(body.question, use_llm=_use_llm(body.use_llm))
+
+
+@app.post("/analyze-image")
+def analyze_image(body: ImageRequest):
+    """Photo / scanned bill: gpt-4o-mini vision extraction, then the normal review graph."""
+    import base64
+    import binascii
+
+    from .vision import review_image
+
+    try:
+        data = base64.b64decode(body.image_base64, validate=True)
+    except (binascii.Error, ValueError):
+        return JSONResponse({"detail": "image_base64 is not valid base64"}, status_code=422)
+    result = review_image(data, body.mime_type, note=body.note, use_llm=_use_llm(body.use_llm), hitl=body.hitl, route="api_image")
+    code = 200 if result.get("status") != "image_unreadable" else 422
+    return JSONResponse(result, status_code=code)
+
+
 @app.get("/reviews/{review_id}")
 def review_detail(review_id: str):
     from . import store

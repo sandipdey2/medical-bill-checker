@@ -9,10 +9,16 @@ Python SDK (FastMCP). Nothing is reimplemented here: each tool is a thin wrapper
     check_ncci     -> billcheck.rules.evaluate_bill (PTP pairs, MUE unit caps, duplicates)
     search_policy  -> billcheck.rag.retrieve (TF-IDF over paraphrased public billing rules)
     explain_flags  -> thresholds from params.yaml via billcheck.rules._thresholds
-    recent_reviews -> billcheck.memory.list_reviews (Neon Postgres review history; metadata only)
-    get_review     -> billcheck.memory.get_review + thread_history (checkpointed graph steps)
+    recent_reviews -> billcheck.store.list_reviews (review history: Neon with DATABASE_URL, else SQLite; metadata only)
+    get_review     -> billcheck.store.get_review + memory.thread_history (checkpointed steps, Neon only)
+    ask_billcheck  -> billcheck.tool_agent.agent_query (LangGraph ReAct agent over the tools above;
+                      deterministic answer without a key)
+    ask_about_bill -> run_review, then billcheck.tool_agent.bill_chat (one grounded chat turn about that review)
+    review_bill_image -> billcheck.vision.review_image (opt-in gpt-4o-mini vision intake, then
+                      run_review on the extracted text; needs a key)
 
-The two memory tools return configured=false unless DATABASE_URL / NEON_DATABASE_URL is set.
+The two memory tools read the SQLAlchemy store (Neon when DATABASE_URL / NEON_DATABASE_URL is set,
+else local SQLite); configured=true means Neon.
 
 Resources: billcheck://flags, billcheck://disclaimer, billcheck://model-card.
 
@@ -169,6 +175,14 @@ def review_bill(bill_text: str, use_llm: bool = False) -> dict[str, Any]:
         "review_id": result.get("review_id"),
         "disclaimer": DISCLAIMER,
     }
+    routing = result.get("routing") or {}
+    out["routing"] = {k: routing.get(k) for k in ("path", "lanes", "bill_priority", "dollar_impact_total", "requires_human", "reasons", "assigned_reviewer")}
+    out["triage_brief"] = (routing.get("llm_brief") or {}).get("summary")
+    out["explanations"] = (result.get("explanations") or {}).get("items") or []
+    out["judge"] = {k: (result.get("judge") or {}).get(k) for k in ("passed", "mean", "source")}
+    comms = result.get("comms") or {}
+    out["patient_summary"] = comms.get("patient_summary") or {}
+    out["payer_letter"] = {k: (comms.get("payer_letter") or {}).get(k) for k in ("payer_type", "source", "letter")}
     if result.get("thread_id"):
         out["thread_id"] = result["thread_id"]
     for key in _DROP_KEYS:
@@ -261,6 +275,69 @@ def check_ncci(codes: list[str], units: dict[str, float] | None = None, modifier
 
 
 @mcp.tool()
+@_logged("ask_billcheck")
+def ask_billcheck(question: str, use_llm: bool = False) -> dict[str, Any]:
+    """Agent mode: answer a billing question (code prices, NCCI pairs / unit caps, billing rules).
+
+    With use_llm=True (and a key on the server) gpt-4o-mini runs a LangGraph ReAct agent over the
+    LangChain tools lookup_price, check_ncci and search_policy; otherwise a deterministic tool router
+    answers. Medical / legal / dosing questions are refused. The question is PHI-redacted first."""
+    from .safety import redact_obj
+    from .tool_agent import agent_query
+
+    q = str(question or "")[:MAX_QUERY_CHARS]
+    if not q.strip():
+        raise ValueError("question is empty")
+    return _jsonable(redact_obj(agent_query(q, use_llm=bool(use_llm))))
+
+
+@mcp.tool()
+@_logged("ask_about_bill")
+def ask_about_bill(bill_text: str, question: str, use_llm: bool = False) -> dict[str, Any]:
+    """Review a bill, then answer one question about that review (bill Q&A chat, one turn).
+
+    The answer comes from the review's own facts (lines, flags, reference amounts, explanations) via a
+    tool-calling agent when use_llm=True, else from the deterministic explanations."""
+    from .agents import run_review
+    from .safety import redact_obj
+    from .tool_agent import _guard, bill_chat
+
+    text = str(bill_text or "")
+    if not text.strip() or len(text) > MAX_BILL_CHARS:
+        raise ValueError("bill_text is empty or too long")
+    q = str(question or "")[:MAX_QUERY_CHARS]
+    refused = _guard(q)  # refuse unsafe questions before spending a full review on them
+    if refused:
+        return _jsonable(redact_obj({**refused, "review_id": None, "status": "not_run"}))
+    result = run_review(text=text, use_llm=bool(use_llm), route="mcp", method=_STATE["method"], source="mcp")
+    ans = bill_chat(result, q, use_llm=bool(use_llm))
+    return _jsonable(redact_obj({**ans, "review_id": result.get("review_id"), "status": result.get("status")}))
+
+
+@mcp.tool()
+@_logged("review_bill_image")
+def review_bill_image(image_base64: str, mime_type: str = "image/png", use_llm: bool = True) -> dict[str, Any]:
+    """Review a photo or scan of an itemized bill (PNG / JPEG / WebP, base64, max 6 MB).
+
+    gpt-4o-mini vision extracts the line items (needs a key on the server), then the bill goes through
+    the same graph as review_bill. The raw image is sent to the LLM provider; use only synthetic or
+    consented images."""
+    import base64
+
+    from .safety import redact_obj
+    from .vision import review_image
+
+    data = base64.b64decode(str(image_base64 or ""), validate=True)
+    result = review_image(data, mime_type, use_llm=bool(use_llm), route="mcp_image")
+    keep = ("status", "vision", "letter", "letter_source", "review_id")
+    out = {k: result.get(k) for k in keep}
+    out["flags"] = [{"line_id": r.get("line_id"), "code": r.get("code"), "flags": r.get("flags")} for r in (result.get("locked") or {}).get("lines") or [] if r.get("flags")]
+    out["patient_summary"] = (result.get("comms") or {}).get("patient_summary") or {}
+    out["disclaimer"] = DISCLAIMER
+    return _jsonable(redact_obj(out))
+
+
+@mcp.tool()
 @_logged("search_policy")
 def search_policy(query: str, k: int = 3) -> dict[str, Any]:
     """Search BillCheck's billing-rule passages (paraphrased public CMS / No Surprises Act guidance).
@@ -279,35 +356,34 @@ def search_policy(query: str, k: int = 3) -> dict[str, Any]:
 @mcp.tool()
 @_logged("recent_reviews")
 def recent_reviews(limit: int = 10) -> dict[str, Any]:
-    """List the most recent BillCheck reviews from Neon Postgres memory, newest first.
+    """List the most recent BillCheck reviews from the review store, newest first.
 
     Metadata only: review id, time, front door (app/api/mcp), status, line and flag counts, flag
     names, letter source, latency and token counts, and a one-line summary built from those numbers.
-    Never bill text, names, account numbers or letters. Returns configured=false when the server has
-    no DATABASE_URL.
+    Never bill text, names, account numbers or letters. The store is Neon Postgres when the server has
+    DATABASE_URL (configured=true), else the local SQLite file (backend="sqlite").
     """
-    from . import memory
+    from . import memory, store
 
     limit = max(1, min(int(limit or 10), 50))
-    rows = memory.list_reviews(limit) if memory.configured() else []
-    return _jsonable({"configured": memory.configured(), "results": rows})
+    rows = store.list_reviews(limit)
+    return _jsonable({"configured": memory.configured(), "backend": store.backend(), "results": rows})
 
 
 @mcp.tool()
 @_logged("get_review")
 def get_review(review_id: str) -> dict[str, Any]:
     """Fetch one stored review (metadata only) by its review_id, plus its checkpointed graph steps
-    when the review ran with Neon memory (thread history: step, next node, status)."""
-    from . import memory
+    when the review ran with Neon memory (thread history: step, next node, status). Without
+    DATABASE_URL the row comes from the local SQLite store and there are no checkpointed steps."""
+    from . import memory, store
 
     rid = str(review_id or "").strip()
     if not re.match(r"^[A-Za-z0-9._-]{1,64}$", rid):
         raise ValueError("review_id must be 1-64 characters of letters, digits, '.', '_' or '-'")
-    if not memory.configured():
-        return {"configured": False, "review": None}
-    row = memory.get_review(rid)
-    out: dict[str, Any] = {"configured": True, "review": row}
-    if row and row.get("thread_id"):
+    row = store.get_review(rid)
+    out: dict[str, Any] = {"configured": memory.configured(), "backend": store.backend(), "found": row is not None, "review": row}
+    if row and row.get("thread_id") and memory.configured():
         try:
             out["thread_steps"] = memory.thread_history(row["thread_id"], limit=30)
         except Exception as exc:  # memory is fail-soft; the row is still useful

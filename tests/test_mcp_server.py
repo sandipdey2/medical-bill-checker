@@ -18,7 +18,10 @@ from mcp.shared.memory import create_connected_server_and_client_session  # noqa
 from billcheck import loki_push  # noqa: E402
 from billcheck.mcp_server import mcp as server  # noqa: E402
 
-EXPECTED_TOOLS = {"review_bill", "lookup_price", "check_ncci", "search_policy", "explain_flags", "recent_reviews", "get_review"}
+EXPECTED_TOOLS = {
+    "review_bill", "lookup_price", "check_ncci", "search_policy", "explain_flags", "recent_reviews", "get_review",
+    "ask_billcheck", "ask_about_bill", "review_bill_image",
+}
 
 PHI_BILL = (
     "Hospital: Riverside Demo Hospital\n"
@@ -160,3 +163,12 @@ def test_every_tool_call_logs_route_mcp_without_arguments(monkeypatch):
     assert reviews[0]["request_id"] == next(t["request_id"] for t in tools if t["tool"] == "review_bill")
     blob = json.dumps(sent)
     assert "Jane" not in blob and "office visit" not in blob and "Riverside" not in blob
+
+
+def test_llm_feature_tools_offline():
+    ag = _call("ask_billcheck", {"question": "Medicare price for 99214?", "use_llm": False})
+    assert ag["source"] == "deterministic" and "99214" in ag["answer"]
+    chat = _call("ask_about_bill", {"bill_text": PHI_BILL, "question": "Why was L2 flagged?", "use_llm": False})
+    assert chat["source"] == "deterministic" and "Jane" not in str(chat)
+    out = _call("review_bill", {"bill_text": PHI_BILL, "use_llm": False})
+    assert out["patient_summary"]["call_script"] and out["routing"]["path"] in ("clean", "flagged")

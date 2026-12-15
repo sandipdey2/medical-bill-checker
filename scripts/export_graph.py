@@ -27,15 +27,15 @@ ASSET_DEST = ROOT / "docs" / "assets" / "agent-graph.mmd"
 # Display labels only. Ids must stay identical to StateGraph.add_node names.
 NODE_LABELS = {
     "safety_guard": "safety_guard\\nrule-based input guard",
-    "planner": "planner\\nextract_bill (LCEL structured output) + plan",
+    "planner": "planner\\nself-consistent extraction\\n(2 LLM samples, RunnableParallel)",
     "pricing": "pricing\\nlookup_rate + line_stats",
     "rules": "rules\\nevaluate_bill flags (NCCI PTP/MUE, price)",
     "classifier": "classifier\\nStandardScaler + LogReg score",
-    "rag": "rag\\nLangChain retriever (TF-IDF) k=3",
-    "triage": "triage (router)\\ncontent lanes + priority + long-term memory",
+    "rag": "rag\\nLLM query rewrite + HyDE\\n-> retriever (TF-IDF), RRF",
+    "triage": "triage (router)\\nlanes + priority + memory\\n+ LLM brief + round robin",
     "critic": "critic\\nPydantic AI supervisor agent",
     "explainer": "explainer\\nLangChain @tool evidence + structured output",
-    "human_gate": "human_gate\\nLangGraph interrupt() when escalated",
+    "human_gate": "human_gate\\ninterrupt() + LLM-suggested decision",
     "writer": "writer\\nletter from locked table (LCEL)",
     "reviewer": "reviewer\\nrule checks",
     "judge": "judge\\nLLM-as-a-judge rubric (LangChain)",
@@ -59,6 +59,7 @@ DOC_NODES = (
     "reviewer",
     "judge",
     "escalate",
+    "comms",
     "finalize",
 )
 
@@ -72,7 +73,7 @@ CONDITIONAL_LABELS = {
     ("reviewer", "writer"): "revise / _route_review",
     ("reviewer", "judge"): "rules pass / _route_review",
     ("reviewer", "escalate"): "revision cap / _route_review",
-    ("judge", "finalize"): "rubric pass / _route_judge",
+    ("judge", "comms"): "rubric pass / _route_judge",
     ("judge", "writer"): "low score / _route_judge",
     ("judge", "escalate"): "low score at cap / _route_judge",
 }

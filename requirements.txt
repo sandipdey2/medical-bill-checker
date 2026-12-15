@@ -15,6 +15,8 @@ joblib==1.5.2
 python-dotenv==1.2.1
 openai==2.54.0
 langgraph==1.0.3
+# Pinned: langgraph-prebuilt 1.0.6+ imports names langgraph 1.0.3 does not have (create_react_agent / ToolNode).
+langgraph-prebuilt==1.0.5
 langchain-core==1.1.0
 langchain-openai==1.0.3
 # Pydantic AI: the critic/supervisor agent (billcheck/critic.py). slim + openai extra only; 2.31.x is the

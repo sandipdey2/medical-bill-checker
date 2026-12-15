@@ -117,6 +117,18 @@ with st.sidebar:
         "On Streamlit Community Cloud, add `OPENAI_API_KEY` and optional `OPENAI_BASE_URL` "
         "under **App settings → Secrets**. The graph still runs without a key."
     )
+    with st.expander("Ask BillCheck (agent mode)"):
+        st.caption("gpt-4o-mini calls the LangChain tools (CMS prices, NCCI edits, policy search) to answer. Offline: a deterministic tool router.")
+        agent_q = st.text_input("Question", placeholder="Is 80053 billed with 82040 an NCCI pair? What is Medicare's allowed amount for 99214?")
+        if st.button("Ask", key="agent_ask") and agent_q.strip():
+            from billcheck.tool_agent import agent_query
+
+            with st.spinner("Agent is calling tools…"):
+                st.session_state["agent_answer"] = agent_query(agent_q, use_llm=use_llm)
+        ans = st.session_state.get("agent_answer")
+        if ans:
+            st.markdown(ans.get("answer") or "")
+            st.caption(f"source: {ans.get('source')} · tools: {', '.join(ans.get('tools_used') or []) or '—'}")
     st.markdown("Rates and NCCI edits come from a committed public CMS extract (no CPT descriptors). Do not paste real patient bills. The prefilled example is fictional.")
     try:
         from billcheck import loki_push, otel_tracing
@@ -129,9 +141,11 @@ with st.sidebar:
     except Exception:
         pass
 
-tab_text, tab_pdf = st.tabs(["Paste a bill", "Upload a PDF"])
+tab_text, tab_pdf, tab_img = st.tabs(["Paste a bill", "Upload a PDF", "Photo / scan (gpt-4o-mini vision)"])
 text = ""
 pdf_path = None
+image_bytes = None
+image_mime = ""
 with tab_text:
     text = st.text_area("Itemized bill text", value=EXAMPLE, height=220)
 with tab_pdf:
@@ -141,14 +155,32 @@ with tab_pdf:
         tmp.write_bytes(uploaded.getvalue())
         pdf_path = str(tmp)
         st.caption(f"Loaded {uploaded.name} ({len(uploaded.getvalue())} bytes).")
+with tab_img:
+    st.caption("LLM feature: a photo or scan is read by gpt-4o-mini vision, turned into bill text, then reviewed like a pasted bill. "
+               "The image itself goes to the LLM provider before redaction is possible: use synthetic bills only.")
+    img = st.file_uploader("Bill photo or scan", type=["png", "jpg", "jpeg", "webp"], disabled=not has_key)
+    consent = st.checkbox("I understand the image is sent to the LLM provider", value=False, disabled=not has_key)
+    if not has_key:
+        st.info("Photo intake needs OPENAI_API_KEY.")
+    if img is not None and consent:
+        image_bytes = img.getvalue()
+        image_mime = img.type or "image/png"
 
 if st.button("Review bill", type="primary"):
-    if not (text.strip() or pdf_path):
+    if image_bytes:
+        from billcheck.vision import review_image
+
+        with st.spinner("Reading the image with gpt-4o-mini vision, then running the review graph…"):
+            result = review_image(image_bytes, image_mime, use_llm=True, hitl=hitl, route="app_image")
+        st.session_state["result"] = result
+        st.session_state["chat"] = []
+    elif not (text.strip() or pdf_path):
         st.error("Paste bill text or upload a PDF.")
     else:
         with st.spinner("Running the review graph…"):
             result = run_review(text=text if not pdf_path else "", pdf_path=pdf_path, use_llm=use_llm, source="app", hitl=hitl)
         st.session_state["result"] = result
+        st.session_state["chat"] = []
 
 def _recent_reviews_panel() -> None:
     """Review history via the SQLAlchemy store (Neon when DATABASE_URL is set, else local SQLite)."""
@@ -163,7 +195,7 @@ def _recent_reviews_panel() -> None:
             import pandas as pd
 
             cols = ["created_at", "route", "status", "n_lines", "n_flagged", "letter_source", "latency_ms", "tokens_total", "summary"]
-            st.dataframe(pd.DataFrame(rows)[cols], use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows)[cols], width="stretch", hide_index=True)
             st.caption("Stored: ids, counts, flag names, latency and tokens. Never bill text, names or letters.")
     except Exception:
         pass
@@ -180,6 +212,20 @@ def _human_panel(result: dict) -> None:
     )
     if pending.get("reasons"):
         st.caption("Why: " + "; ".join(str(r) for r in pending["reasons"]))
+    if pending.get("assigned_reviewer"):
+        st.caption(f"Assigned reviewer (round robin): {pending['assigned_reviewer']}")
+    brief_p = pending.get("llm_brief")
+    if isinstance(brief_p, dict):
+        brief_p = brief_p.get("summary")
+    if brief_p:
+        st.markdown(f"**Triage brief:** {brief_p}")
+    sug = pending.get("suggestion") or {}
+    if sug:
+        st.info(
+            f"Suggestion ({sug.get('source')}) - you decide, nothing is applied automatically: "
+            + (f"dismiss {', '.join(sug.get('suggested_dismiss_line_ids') or [])}. " if sug.get("suggested_dismiss_line_ids") else "")
+            + (sug.get("suggested_note") or "")
+        )
     with st.form(f"hitl_{tid}_{pending.get('stage')}"):
         dismiss: list[str] = []
         letter_override = None
@@ -199,7 +245,7 @@ def _human_panel(result: dict) -> None:
                 }
                 for i in items
             ]
-            st.dataframe(pd.DataFrame(view), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(view), width="stretch", hide_index=True)
             for i in items:
                 for e in i.get("explanations") or []:
                     if e:
@@ -239,15 +285,31 @@ def _agent_panels(result: dict) -> None:
 
             st.dataframe(
                 pd.DataFrame(routing["queue"])[["line_id", "code", "flags", "lanes", "priority", "priority_score", "dollar_impact", "repeat_hits"]],
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
+        brief = routing.get("llm_brief") or {}
+        if brief.get("summary"):
+            st.markdown(f"**Triage brief ({brief.get('source')}):** {brief['summary']}")
+            for q in brief.get("questions_for_reviewer") or []:
+                st.markdown(f"- {q}")
+        if routing.get("assigned_reviewer"):
+            st.caption(f"Assigned reviewer (round robin): {routing['assigned_reviewer']}")
+    checks = result.get("extract_checks") or {}
+    if checks.get("samples", 0) >= 2:
+        if checks.get("agree"):
+            st.caption(f"Extraction self-check: two gpt-4o-mini samples agree ({checks.get('n_lines')} lines); regex agrees: {checks.get('regex_agree')}.")
+        else:
+            st.warning("Extraction self-check: the two gpt-4o-mini samples disagree - " + "; ".join(checks.get("diffs") or []))
+    rag = result.get("rag_findings") or {}
+    if rag.get("rewrite") == "llm":
+        st.caption("Policy search queries (LLM rewrite + HyDE, fused with RRF): " + " | ".join(q[:80] for q in rag.get("queries") or []))
     recall = (result.get("memory_recall") or {}).get("hits") or []
     if recall:
         st.caption(f"Long-term memory: {len(recall)} earlier finding(s) at this provider for these codes ({(result.get('memory_recall') or {}).get('backend')}).")
     critic = result.get("critic") or {}
     if critic.get("assessments"):
         with st.expander(f"Critic agent ({critic.get('source')}): {critic.get('summary')}"):
-            st.dataframe(critic["assessments"], use_container_width=True, hide_index=True)
+            st.dataframe(critic["assessments"], width="stretch", hide_index=True)
             if critic.get("error"):
                 st.caption(f"LLM critic fell back to rules: {critic['error']}")
     expl = result.get("explanations") or {}
@@ -260,7 +322,7 @@ def _agent_panels(result: dict) -> None:
         with st.expander(f"LLM-as-a-judge ({judge.get('source')}): mean {judge.get('mean')} / 5, {'pass' if judge.get('passed') else 'fail'}"):
             st.dataframe(
                 [{"criterion": k, "score": v, "rationale": (judge.get("rationales") or {}).get(k)} for k, v in judge["scores"].items()],
-                use_container_width=True, hide_index=True,
+                width="stretch", hide_index=True,
             )
     hd = result.get("human_decision") or {}
     if any(isinstance(v, dict) and v.get("requested") for v in hd.values()):
@@ -342,7 +404,7 @@ if rows:
                 "flags": ", ".join(r.get("flags") or []) or "none",
             }
         )
-    st.dataframe(pd.DataFrame(view), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(view), width="stretch", hide_index=True)
 else:
     st.warning("No line items were extracted. Try the sample format: CODE UNITS CHARGE description.")
 
@@ -361,6 +423,36 @@ st.subheader("Inquiry letter (draft)")
 st.text_area("Letter", value=result.get("letter") or "", height=320)
 if review and not review.get("passed") and result.get("status") == "human_review":
     st.warning("The revision cap was reached; a template letter was used and the case is marked for human review.")
+
+comms = result.get("comms") or {}
+summary = comms.get("patient_summary") or {}
+if summary:
+    st.subheader(f"A patient-friendly summary ✨ ({summary.get('source')})")
+    st.markdown(f"**{summary.get('headline')}**\n\n{summary.get('summary')}")
+    c_steps, c_call = st.columns(2)
+    with c_steps:
+        st.markdown("**Next steps**\n" + "\n".join(f"1. {x}" for x in summary.get("next_steps") or []))
+    with c_call:
+        st.markdown("**Phone call script**\n" + "\n".join(f"- {x}" for x in summary.get("call_script") or []))
+payer_letter = comms.get("payer_letter") or {}
+if payer_letter.get("letter"):
+    with st.expander(f"Letter to the payer ({(comms.get('payer') or {}).get('payer_type')}, {payer_letter.get('source')})"):
+        st.text_area("Payer letter", value=payer_letter["letter"], height=300)
+
+st.subheader("Ask about this bill")
+st.caption("Multi-turn Q&A grounded in this review (tool-calling agent with the review's facts; deterministic answers offline).")
+chat = st.session_state.setdefault("chat", [])
+for turn in chat:
+    with st.chat_message(turn["role"]):
+        st.markdown(turn["content"])
+question = st.chat_input("e.g. Why was L2 flagged? What should I ask about the duplicate?")
+if question:
+    from billcheck.tool_agent import bill_chat
+
+    with st.spinner("Thinking…"):
+        ans = bill_chat(result, question, chat, use_llm=use_llm)
+    chat.extend([{"role": "user", "content": question}, {"role": "assistant", "content": ans.get("answer") or ""}])
+    st.rerun()
 
 passages = (result.get("rag_findings") or {}).get("passages") or locked.get("passages") or []
 if passages:

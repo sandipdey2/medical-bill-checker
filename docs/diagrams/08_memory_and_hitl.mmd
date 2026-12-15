@@ -1,0 +1,42 @@
+%% Memory and human-in-the-loop as implemented: SQLAlchemy store (Neon or SQLite), LangGraph checkpointer, interrupt()/resume.
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#e8eef7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#3d5a80", "lineColor": "#334155", "fontSize": "15px", "clusterBkg": "#f8fafc", "clusterBorder": "#94a3b8"}, "flowchart": {"htmlLabels": false, "curve": "linear", "nodeSpacing": 22, "rankSpacing": 30}, "sequence": {"actorMargin": 24, "messageFontSize": 14, "noteFontSize": 13}}}%%
+flowchart TB
+  subgraph run["One review (run_review, hitl=True)"]
+    TR["triage\nrecall(provider, codes)\nrepeat hits raise priority"]
+    RRB["round robin\nnext_counter('hitl_round_robin')\n-> reviewer-a / b / c"]
+    HG["human_gate\ninterrupt(payload: queue, critic,\nexplanations, LLM suggestion)"]
+    ESC["escalate\ninterrupt(payload: letter,\nreview issues, judge, suggestion)"]
+    FIN["finalize"]
+  end
+
+  subgraph human["Reviewer (Streamlit form / API)"]
+    UI["GET /reviews/{id}/pending\nStreamlit approval form"]
+    DEC["HumanDecision\napproved, dismiss_line_ids,\nnote, letter_override, reviewer"]
+  end
+
+  subgraph persist["Persistence"]
+    CK[("Checkpointer\nPostgresSaver on Neon if DATABASE_URL\nelse process-wide InMemorySaver")]
+    subgraph sa["SQLAlchemy store (store.py)"]
+      REV[("reviews\nmetadata only")]
+      MEM[("billcheck_memory_findings\nprovider, code, flag, count, impact")]
+      HIT[("billcheck_hitl_decisions\naudit trail, no bill text")]
+      CNT[("billcheck_counters\nround-robin cursor")]
+    end
+    ENG{"engine()\nDATABASE_URL set?"}
+  end
+
+  TR --> RRB --> HG
+  HG -. "pause: state saved" .-> CK
+  UI --> DEC
+  DEC -->|"POST /reviews/{id}/decision\nCommand(resume=...)"| HG
+  DEC --> HIT
+  HG -->|approved, dismissed flags removed| ESC
+  HG -->|rejected| FIN
+  ESC -. pause .-> CK
+  ESC --> FIN
+  FIN -->|record_review| REV
+  FIN -->|"remember_findings (skips dismissed)"| MEM
+  TR -->|recall| MEM
+  RRB --> CNT
+  ENG -->|yes: postgresql+psycopg| sa
+  ENG -->|"no: sqlite .billcheck/billcheck.db"| sa

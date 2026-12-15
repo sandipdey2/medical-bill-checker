@@ -120,6 +120,16 @@ class HumanDecisionRow(Base):
     reviewer: Mapped[str | None] = mapped_column(Text)
 
 
+class CounterRow(Base):
+    """Small key -> integer table (round-robin reviewer assignment cursor)."""
+
+    __tablename__ = "billcheck_counters"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 # ---------------------------------------------------------------------------------------------
 # Engine
 # ---------------------------------------------------------------------------------------------
@@ -421,3 +431,31 @@ def stats() -> dict[str, Any]:
         _mark_down("stats", exc)
         out["reachable"] = False
     return out
+
+
+_LOCAL_COUNTERS: dict[str, int] = {}
+
+
+def next_counter(key: str) -> int:
+    """Atomically increment a named counter and return the value before the increment (0, 1, 2...).
+
+    Persisted in billcheck_counters (Neon or SQLite) so round-robin assignment survives restarts;
+    a process-local counter is used when the store is off or unreachable."""
+    eng = _ready_engine()
+    if eng is not None:
+        try:
+            with Session(eng) as session, session.begin():
+                row = session.get(CounterRow, key, with_for_update=True)
+                if row is None:
+                    row = CounterRow(key=key, value=0)
+                    session.add(row)
+                    session.flush()
+                current = int(row.value or 0)
+                row.value = current + 1
+                row.updated_at = _now()
+            return current
+        except Exception as exc:
+            _mark_down("next_counter", exc)
+    current = _LOCAL_COUNTERS.get(key, 0)
+    _LOCAL_COUNTERS[key] = current + 1
+    return current
