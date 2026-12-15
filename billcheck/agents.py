@@ -1,42 +1,22 @@
-"""LangGraph workflow: safety guard, planner, parallel specialists, writer, reviewer."""
+"""LangGraph workflow: safety guard, planner, parallel specialists, router, critic, explainer,
+human gate, writer, reviewer, LLM judge and escalation (see build_graph for the edges)."""
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
 from .classifier import score_rows
 from .config import apply_streamlit_secrets, load_dotenv_if_present, max_revisions
 from .extract import Bill, extract_bill
-from .rag import query_from_flags, retrieve
+from .rag import query_from_flags
 from .reviewer import review as review_letter
 from .rules import evaluate_bill
 from .safety import inspect
+from .schemas import BillState, HumanDecision
 from .writer import draft_letter_detailed, template_letter
-
-
-class BillState(TypedDict, total=False):
-    raw_text: str
-    pdf_path: str
-    redacted_text: str
-    blocked: bool
-    guard_reasons: list[str]
-    bill: dict
-    plan: list[str]
-    price_findings: dict
-    rule_findings: dict
-    classifier_findings: dict
-    rag_findings: dict
-    locked: dict
-    letter: str
-    letter_source: str
-    letter_error: str
-    review: dict
-    revisions: int
-    feedback: str
-    status: str
-    use_llm: bool
 
 
 def _init_env() -> None:
@@ -79,8 +59,14 @@ def planner(state: BillState) -> dict[str, Any]:
         "apply_ptp_mue_price_rules",
         "score_classifier",
         "retrieve_billing_rules",
+        "route_by_flag_type_and_priority",
+        "recall_long_term_memory",
+        "critic_review_findings",
+        "explain_flags_grounded",
+        "human_gate_high_priority",
         "draft_letter_from_locked_table",
         "rule_review",
+        "llm_judge_rubric",
     ]
     use_llm = bool(state.get("use_llm"))
     # Prefer already-redacted text so a PDF is not re-read raw into the LLM.
@@ -138,9 +124,14 @@ def rag_agent(state: BillState) -> dict[str, Any]:
     rules = state.get("rule_findings")
     if not rules:
         raise RuntimeError("rag requires rule_findings computed by the rules node")
-    query = query_from_flags(rules)
-    passages = retrieve(query, k=3)
-    return {"rag_findings": {"query": query, "passages": passages}}
+    # LCEL: flags -> query -> LangChain retriever (TF-IDF index) -> passage dicts
+    from langchain_core.runnables import RunnableLambda
+
+    from .rag import documents_to_passages, policy_retriever
+
+    chain = RunnableLambda(query_from_flags) | policy_retriever(k=3) | RunnableLambda(documents_to_passages)
+    passages = chain.invoke(dict(rules))
+    return {"rag_findings": {"query": query_from_flags(rules), "passages": passages, "retriever": "langchain:PolicyRetriever(tfidf)"}}
 
 
 def _build_locked(state: BillState) -> dict:
@@ -195,7 +186,8 @@ def _build_locked(state: BillState) -> dict:
 
 
 def writer_agent(state: BillState) -> dict[str, Any]:
-    locked = _build_locked(state)
+    # The router builds the locked table; the human gate may have dismissed flags on it.
+    locked = state.get("locked") or _build_locked(state)
     feedback = state.get("feedback") or ""
     previous = (state.get("letter") or "") if feedback else ""
     letter, source, error = draft_letter_detailed(
@@ -210,7 +202,7 @@ def writer_agent(state: BillState) -> dict[str, Any]:
 def reviewer_agent(state: BillState) -> dict[str, Any]:
     locked = state.get("locked") or _build_locked(state)
     passages = (state.get("rag_findings") or {}).get("passages") or []
-    verdict = review_letter(state.get("letter") or "", locked, passages, use_judge=bool(state.get("use_llm")))
+    verdict = review_letter(state.get("letter") or "", locked, passages, use_judge=False)  # LLM judge is its own node
     revisions = int(state.get("revisions") or 0)
     if verdict["passed"]:
         return {"review": verdict, "status": "accepted", "feedback": ""}
@@ -235,8 +227,188 @@ def _route_safety(state: BillState) -> str:
     return "finalize" if state.get("blocked") else "planner"
 
 
+# ---------------------------------------------------------------------------------------------
+# Router, long-term memory, critic, explainer, human gate
+# ---------------------------------------------------------------------------------------------
+
+
+def triage(state: BillState) -> dict[str, Any]:
+    """Router node: build the locked table, recall long-term memory, route by content and priority."""
+    from . import store
+    from .router import route
+
+    locked = _build_locked(state)
+    codes = [str(r.get("code")) for r in locked.get("lines") or [] if r.get("flags")]
+    if codes:
+        recall = store.recall(locked.get("hospital_name"), codes)
+    else:
+        recall = {"provider_key": store.provider_key(locked.get("hospital_name")), "backend": store.backend(), "hits": []}
+    decision = route(locked, recall)
+    return {"locked": locked, "routing": decision.model_dump(), "memory_recall": recall}
+
+
+def _route_triage(state: BillState) -> str:
+    """Content-based: a clean bill skips the critic and explainer (no LLM spend on nothing)."""
+    return "critic" if (state.get("routing") or {}).get("path") == "flagged" else "writer"
+
+
+def critic_agent(state: BillState) -> dict[str, Any]:
+    from .critic import critique
+
+    return {"critic": critique(state.get("locked") or {}, state.get("routing"), state.get("memory_recall"), use_llm=bool(state.get("use_llm")))}
+
+
+def explainer_agent(state: BillState) -> dict[str, Any]:
+    from .explainer import explain
+
+    bill_state = (state.get("bill") or {}).get("state") or ""
+    return {"explanations": explain(state.get("locked") or {}, state.get("routing"), use_llm=bool(state.get("use_llm")), state=bill_state)}
+
+
+def apply_dismissals(locked: dict, line_ids: list[str]) -> dict:
+    """Remove flags a human dismissed (kept as dismissed_flags for the audit trail)."""
+    ids = {str(i) for i in line_ids or []}
+    if not ids:
+        return locked
+    out = dict(locked)
+    lines = []
+    for row in locked.get("lines") or []:
+        if str(row.get("line_id")) in ids and row.get("flags"):
+            row = {**row, "dismissed_flags": list(row.get("flags") or []), "flags": []}
+        lines.append(row)
+    out["lines"] = lines
+    for key in ("ptp", "mue", "duplicates"):
+        out[key] = [h for h in locked.get(key) or [] if str(h.get("line_id")) not in ids]
+    return out
+
+
+def _human_items(state: BillState) -> list[dict]:
+    routing = state.get("routing") or {}
+    critic = state.get("critic") or {}
+    verdicts = {(a.get("line_id"), a.get("flag")): a for a in critic.get("assessments") or []}
+    expl = {(e.get("line_id"), e.get("flag")): e.get("explanation") for e in (state.get("explanations") or {}).get("items") or []}
+    queue = routing.get("queue") or []
+
+    def item(q: dict) -> dict:
+        return {
+            **q,
+            "critic": [verdicts.get((q.get("line_id"), f)) for f in q.get("flags") or []],
+            "explanations": [expl.get((q.get("line_id"), f)) for f in q.get("flags") or []],
+        }
+
+    picked = [
+        item(q) for q in queue
+        if q.get("priority") in ("high", "critical")
+        or any((verdicts.get((q.get("line_id"), f)) or {}).get("verdict") == "needs_human" for f in q.get("flags") or [])
+    ]
+    return picked or [item(q) for q in queue]
+
+
+def human_gate(state: BillState) -> dict[str, Any]:
+    """Human-in-the-loop gate before the letter. Pauses the graph (LangGraph interrupt) when the router
+    escalated the bill (high/critical priority or large dollar impact) or the critic asked for a person,
+    and hitl is on. The reviewer can dismiss false-positive lines or reject the review."""
+    routing = state.get("routing") or {}
+    critic = state.get("critic") or {}
+    needs = bool(routing.get("requires_human") or critic.get("needs_human"))
+    if not needs:
+        return {"human_decision": {"flags": {"required": False}}}
+    if not state.get("hitl"):
+        return {"human_decision": {"flags": {"required": True, "requested": False}}}
+    payload = {
+        "stage": "flags",
+        "bill_priority": routing.get("bill_priority"),
+        "dollar_impact_total": routing.get("dollar_impact_total"),
+        "reasons": (routing.get("reasons") or []) + (["critic asked for a human"] if critic.get("needs_human") else []),
+        "items": _human_items(state),
+        "instructions": "Approve to draft the letter. List line ids in dismiss_line_ids to drop false-positive flags. approved=false stops the review.",
+    }
+    decision = HumanDecision.model_validate(interrupt(payload) or {})
+    record = {"required": True, "requested": True, **decision.model_dump(exclude={"letter_override"})}
+    if not decision.approved:
+        return {"human_decision": {"flags": record}, "status": "rejected_by_human"}
+    return {
+        "locked": apply_dismissals(state.get("locked") or {}, decision.dismiss_line_ids),
+        "human_decision": {"flags": record},
+        "status": "human_approved",
+    }
+
+
+def _route_human(state: BillState) -> str:
+    return "finalize" if state.get("status") == "rejected_by_human" else "writer"
+
+
 def _route_review(state: BillState) -> str:
-    return "writer" if state.get("status") == "revise" else "finalize"
+    status = state.get("status")
+    if status == "revise":
+        return "writer"
+    if status == "human_review":  # rule reviewer hit the revision cap
+        return "escalate"
+    return "judge"
+
+
+# ---------------------------------------------------------------------------------------------
+# LLM-as-a-judge and escalation
+# ---------------------------------------------------------------------------------------------
+
+
+def judge_node(state: BillState) -> dict[str, Any]:
+    """Rubric judge (billcheck.judge). Low score -> revise with the judge's rationale, or escalate at the cap."""
+    from .judge import evaluate
+
+    verdict = evaluate(
+        state.get("letter") or "",
+        state.get("locked") or {},
+        rule_review=state.get("review"),
+        critic=state.get("critic"),
+        explanations=state.get("explanations"),
+        use_llm=bool(state.get("use_llm")),
+    )
+    revisions = int(state.get("revisions") or 0)
+    if verdict["passed"]:
+        return {"judge": verdict, "status": "accepted", "feedback": ""}
+    if revisions >= max_revisions():
+        return {"judge": verdict, "status": "escalate", "feedback": ""}
+    return {"judge": verdict, "status": "revise", "revisions": revisions + 1, "feedback": verdict.get("feedback") or "judge_below_threshold"}
+
+
+def _route_judge(state: BillState) -> str:
+    status = state.get("status")
+    if status == "revise":
+        return "writer"
+    if status == "escalate":
+        return "escalate"
+    return "finalize"
+
+
+def escalate(state: BillState) -> dict[str, Any]:
+    """The letter failed the rule reviewer or the judge at the revision cap. With hitl a person approves,
+    edits or rejects the letter (LangGraph interrupt); without it the case is marked human_review."""
+    reason = "judge_below_threshold" if state.get("status") == "escalate" else "reviewer_revision_cap"
+    if not state.get("hitl"):
+        return {"status": "human_review"}
+    review = state.get("review") or {}
+    payload = {
+        "stage": "letter",
+        "reason": reason,
+        "letter": state.get("letter") or "",
+        "review": {"passed": review.get("passed"), "issues": review.get("issues") or []},
+        "judge": {k: (state.get("judge") or {}).get(k) for k in ("scores", "rationales", "mean", "passed", "source")},
+        "instructions": "Approve as is, approve with letter_override (edited letter), or approved=false to reject.",
+    }
+    decision = HumanDecision.model_validate(interrupt(payload) or {})
+    human = {**(state.get("human_decision") or {}), "letter": {"requested": True, "reason": reason, **decision.model_dump(exclude={"letter_override"}), "edited": bool((decision.letter_override or "").strip())}}
+    if not decision.approved:
+        return {"human_decision": human, "status": "rejected_by_human"}
+    out: dict[str, Any] = {"human_decision": human, "status": "human_approved"}
+    if (decision.letter_override or "").strip():
+        from .safety import redact
+
+        locked = state.get("locked") or {}
+        letter = redact(decision.letter_override.strip())
+        passages = (state.get("rag_findings") or {}).get("passages") or []
+        out.update({"letter": letter, "letter_source": "human_edited", "review": review_letter(letter, locked, passages, use_judge=False)})
+    return out
 
 
 def finalize(state: BillState) -> dict[str, Any]:
@@ -244,9 +416,21 @@ def finalize(state: BillState) -> dict[str, Any]:
     return {"status": status}
 
 
+SPECIALISTS = ("pricing", "classifier", "rag")
+
+
 def build_graph(checkpointer=None, interrupt_before: list[str] | None = None):
-    """Compile the review graph. `checkpointer` (e.g. memory.checkpointer()'s PostgresSaver) makes
-    every super-step durable per thread_id; None keeps the original in-memory, stateless graph."""
+    """Compile the review graph.
+
+    safety_guard -(blocked)-> finalize
+    safety_guard -> planner -> rules -> {pricing | classifier | rag} (parallel) -> triage
+    triage -(clean bill)-> writer            triage -(flagged)-> critic -> explainer -> human_gate
+    human_gate -(approved / not needed)-> writer      human_gate -(rejected)-> finalize
+    writer -> reviewer -(revise)-> writer | -(cap)-> escalate | -(accepted)-> judge
+    judge -(pass)-> finalize | -(low score)-> writer | -(low score at cap)-> escalate -> finalize
+
+    checkpointer (memory.checkpointer()'s PostgresSaver or an InMemorySaver) makes every super-step
+    durable per thread_id and is required for the human-in-the-loop interrupts (hitl=True)."""
     graph = StateGraph(BillState)
     graph.add_node("safety_guard", safety_guard)
     graph.add_node("planner", planner)
@@ -254,32 +438,79 @@ def build_graph(checkpointer=None, interrupt_before: list[str] | None = None):
     graph.add_node("rules", rules_agent)
     graph.add_node("classifier", classifier_agent)
     graph.add_node("rag", rag_agent)
+    graph.add_node("triage", triage)
+    graph.add_node("critic", critic_agent)
+    graph.add_node("explainer", explainer_agent)
+    graph.add_node("human_gate", human_gate)
     graph.add_node("writer", writer_agent)
     graph.add_node("reviewer", reviewer_agent)
+    graph.add_node("judge", judge_node)
+    graph.add_node("escalate", escalate)
     graph.add_node("finalize", finalize)
 
     graph.add_edge(START, "safety_guard")
     graph.add_conditional_edges("safety_guard", _route_safety, {"planner": "planner", "finalize": "finalize"})
-    # Rules first so rule_findings exist once. Then pricing, classifier, and
-    # rag run in parallel (same path length) and fan in to the writer.
+    # Rules first so rule_findings exist once. Then pricing, classifier and rag run in parallel and
+    # fan in to the router (triage).
     graph.add_edge("planner", "rules")
-    graph.add_edge("rules", "pricing")
-    graph.add_edge("rules", "classifier")
-    graph.add_edge("rules", "rag")
-    graph.add_edge("pricing", "writer")
-    graph.add_edge("classifier", "writer")
-    graph.add_edge("rag", "writer")
+    for name in SPECIALISTS:
+        graph.add_edge("rules", name)
+        graph.add_edge(name, "triage")
+    graph.add_conditional_edges("triage", _route_triage, {"critic": "critic", "writer": "writer"})
+    graph.add_edge("critic", "explainer")
+    graph.add_edge("explainer", "human_gate")
+    graph.add_conditional_edges("human_gate", _route_human, {"writer": "writer", "finalize": "finalize"})
     graph.add_edge("writer", "reviewer")
-    graph.add_conditional_edges("reviewer", _route_review, {"writer": "writer", "finalize": "finalize"})
+    graph.add_conditional_edges("reviewer", _route_review, {"writer": "writer", "judge": "judge", "escalate": "escalate"})
+    graph.add_conditional_edges("judge", _route_judge, {"writer": "writer", "escalate": "escalate", "finalize": "finalize"})
+    graph.add_edge("escalate", "finalize")
     graph.add_edge("finalize", END)
     if checkpointer is None and not interrupt_before:
         return graph.compile()
     return graph.compile(checkpointer=checkpointer, interrupt_before=interrupt_before or None)
 
 
-# Two cached graphs: the plain one (always) and, when DATABASE_URL is set and reachable, one compiled
-# with the Neon PostgresSaver. Without a database get_graph(checkpointed=True) is the plain graph.
-_GRAPHS: dict[bool, Any] = {}
+# Cached graphs: the plain one (always); one compiled with the Neon PostgresSaver when DATABASE_URL
+# is set and reachable; and the human-in-the-loop graph (PostgresSaver, else a process-wide
+# InMemorySaver so HITL also works with no database, e.g. on Streamlit Cloud without Neon).
+_GRAPHS: dict[Any, Any] = {}
+_HITL_SAVER: Any = None
+
+
+def get_hitl_graph():
+    global _HITL_SAVER
+    from . import memory
+
+    saver = memory.checkpointer() if memory.available() else None
+    key = "hitl_pg" if saver is not None else "hitl_mem"
+    if key not in _GRAPHS:
+        if saver is None:
+            from langgraph.checkpoint.memory import InMemorySaver
+
+            _HITL_SAVER = _HITL_SAVER or InMemorySaver()
+            saver = _HITL_SAVER
+        _GRAPHS[key] = build_graph(checkpointer=saver)
+    return _GRAPHS[key]
+
+
+def pending_interrupt(graph, thread_id: str) -> dict | None:
+    """The payload of the interrupt a thread is paused on, or None."""
+    snap = graph.get_state({"configurable": {"thread_id": str(thread_id)}})
+    for task in getattr(snap, "tasks", ()) or ():
+        for intr in getattr(task, "interrupts", ()) or ():
+            return dict(intr.value) if isinstance(intr.value, dict) else {"value": intr.value}
+    return None
+
+
+def _hitl_result(graph, thread_id: str) -> dict:
+    snap = graph.get_state({"configurable": {"thread_id": str(thread_id)}})
+    result = dict(snap.values or {})
+    pending = pending_interrupt(graph, thread_id)
+    if pending is not None:
+        result["status"] = "awaiting_human"
+        result["pending_human"] = pending
+    result["thread_id"] = str(thread_id)
+    return result
 
 
 def get_graph(checkpointed: bool = False):
@@ -357,21 +588,25 @@ def run_review(
     method: str = "inprocess",
     source: str | None = None,
     thread_id: str | None = None,
+    hitl: bool = False,
 ) -> dict:
     """Run the graph in-process (no FastAPI). Default use_llm follows whether a key is configured.
 
     Observability (all env-gated, all no-ops without keys): one JSON log line per review to
     stdout and, if configured, Grafana Cloud Loki; LangSmith runs via a redacting client;
     OpenInference spans to Arize AX and/or Phoenix. PHI-like text is redacted before the graph
-    starts, so no tracing backend sees the raw bill. `route` and `method` only label the log event
+    starts, so no tracing backend sees the raw bill. route and method only label the log event
     (the MCP server passes route="mcp"); they do not change the graph.
 
-    Memory (only when DATABASE_URL / NEON_DATABASE_URL is set; see billcheck.memory): the graph is
-    compiled with a Neon PostgresSaver and run as thread `thread_id` (default: the review id), and
-    one metadata-only row goes to the `reviews` table. `source` names the front door for that row
-    ("app", "api", "mcp"; defaults to route). A database failure never fails the review: it falls
-    back to the plain graph and skips the row. The result carries `review_id` (and `thread_id` when
-    checkpointed).
+    Memory: with DATABASE_URL / NEON_DATABASE_URL the graph is compiled with a Neon PostgresSaver and
+    run as thread thread_id (default: the review id). One metadata-only row goes to the reviews table
+    and the final flags go to long-term memory through billcheck.store (SQLAlchemy: Neon when
+    configured, local SQLite otherwise). A database failure never fails the review.
+
+    Human in the loop (hitl=True): the graph runs on a checkpointer (Neon, else in-process memory).
+    If the router/critic escalate the bill, or the letter fails at the revision cap, the run pauses and
+    the result has status="awaiting_human", pending_human (what to decide) and thread_id. Continue it
+    with resume_with_decision(thread_id, {...}).
     """
     import time
 
@@ -391,26 +626,31 @@ def run_review(
     token = request_id_var.set(rid)
     if use_llm is None:
         use_llm = llm_configured()
-    initial: BillState = {
+    initial: dict[str, Any] = {
         # Redact up front so graph state (and therefore every trace) never holds raw PHI.
         # The safety guard still runs its checks; redaction does not touch injection/advice text.
         "raw_text": redact(text or ""),
         "pdf_path": pdf_path or "",
         "revisions": 0,
         "use_llm": bool(use_llm),
+        "hitl": bool(hitl),
         "feedback": "",
         "status": "started",
     }
     cb = _usage_handler()
     config = {"callbacks": [cb] if cb else [], "run_name": "billcheck-graph", "metadata": {"review_id": rid}, "tags": ["billcheck"]}
-    from . import memory
+    from . import memory, store
 
     tid = None
-    if memory.available():
+    if hitl:
+        graph = get_hitl_graph()
+        tid = str(thread_id or rid)
+        initial = _checkpoint_input(initial)
+    elif memory.available():
         graph = get_graph(checkpointed=True)
         if getattr(graph, "checkpointer", None) is not None:
             tid = str(thread_id or rid)
-            initial = _checkpoint_input(initial)  # type: ignore[assignment]
+            initial = _checkpoint_input(initial)
     else:
         graph = get_graph()
     started = time.perf_counter()
@@ -419,29 +659,77 @@ def run_review(
             if tid:
                 try:
                     result = graph.invoke(initial, config={**config, "configurable": {"thread_id": tid}})
+                    if hitl:
+                        result = _hitl_result(graph, tid)
                 except Exception as exc:
                     if not _is_db_error(exc):
                         raise
-                    memory._mark_down("checkpoint", exc)  # fail soft: rerun without memory
+                    memory._mark_down("checkpoint", exc)  # fail soft: rerun without memory (and without HITL)
                     tid = None
                     cb = _usage_handler()
                     config["callbacks"] = [cb] if cb else []
-                    result = get_graph().invoke(initial, config=config)
+                    result = get_graph().invoke({**initial, "hitl": False}, config=config)
             else:
                 result = get_graph().invoke(initial, config=config)
+            result = {k: v for k, v in dict(result).items() if not k.startswith("__")}
             usage = _usage_totals(cb)
             latency_ms = int((time.perf_counter() - started) * 1000)
             span.annotate(result, {"latency_ms": latency_ms, **usage})
         event = log_review(result, use_llm=bool(use_llm), request_id=rid, latency_ms=latency_ms, usage=usage, trace_id=span.trace_id, route=route, method=method)
-        result = dict(result)
         result["review_id"] = rid
         if tid:
             result["thread_id"] = tid
-        if memory.configured():
-            memory.record_review(event, result, route=source or route, thread_id=tid)
+        store.record_review(event, result, route=source or route, thread_id=tid)
+        if result.get("status") != "awaiting_human":
+            result["memory_saved"] = store.remember_findings(result, rid)
     finally:
         request_id_var.reset(token)
     return result
+
+
+def resume_with_decision(thread_id: str, decision: dict | HumanDecision | None = None, *, source: str = "app") -> dict | None:
+    """Resume a review paused by human_gate / escalate with a human decision.
+
+    decision: {"approved": bool, "dismiss_line_ids": [...], "note": str, "letter_override": str|None}.
+    Returns the new result (possibly awaiting_human again at the letter stage), the final state if the
+    thread already finished, or None if the thread is unknown.
+    """
+    import time
+
+    from langgraph.types import Command
+
+    from . import store
+    from .logging_config import log_review
+
+    _init_env()
+    graph = get_hitl_graph()
+    tid = str(thread_id)
+    cfg = {"configurable": {"thread_id": tid}}
+    snap = graph.get_state(cfg)
+    if not snap or not snap.values:
+        return None
+    pending = pending_interrupt(graph, tid)
+    if pending is None:
+        return {**_hitl_result(graph, tid), "review_id": tid}
+    d = decision if isinstance(decision, HumanDecision) else HumanDecision.model_validate(decision or {})
+    store.record_human_decision(tid, str(pending.get("stage") or "flags"), d.model_dump())
+    started = time.perf_counter()
+    cb = _usage_handler()
+    graph.invoke(Command(resume=d.model_dump()), config={**cfg, "callbacks": [cb] if cb else [], "run_name": "billcheck-graph-resume"})
+    result = _hitl_result(graph, tid)
+    result["review_id"] = tid
+    usage = _usage_totals(cb)
+    event = log_review(result, use_llm=bool(result.get("use_llm")), request_id=tid,
+                       latency_ms=int((time.perf_counter() - started) * 1000), usage=usage, route="resume")
+    store.record_review(event, result, route=source, thread_id=tid, upsert=True)
+    if result.get("status") != "awaiting_human":
+        result["memory_saved"] = store.remember_findings(result, tid)
+    return result
+
+
+def pending_review(thread_id: str) -> dict | None:
+    """What a paused HITL thread is waiting on (None if it is not paused)."""
+    return pending_interrupt(get_hitl_graph(), str(thread_id))
 
 
 def resume_review(thread_id: str) -> dict | None:

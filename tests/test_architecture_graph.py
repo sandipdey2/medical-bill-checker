@@ -52,23 +52,34 @@ def test_export_graph_matches_compiled_graph():
     expected_conditional = {
         ("safety_guard", "planner"),
         ("safety_guard", "finalize"),
+        ("triage", "critic"),
+        ("triage", "writer"),
+        ("human_gate", "writer"),
+        ("human_gate", "finalize"),
         ("reviewer", "writer"),
-        ("reviewer", "finalize"),
+        ("reviewer", "judge"),
+        ("reviewer", "escalate"),
+        ("judge", "finalize"),
+        ("judge", "writer"),
+        ("judge", "escalate"),
     }
     got_conditional = {(e["source"], e["target"]) for e in spec["edges"] if e["conditional"]}
     assert got_conditional == expected_conditional
 
-    # Rules first; pricing, classifier, and rag fan out at the same depth, then writer.
+    # Rules first; pricing, classifier, and rag fan out at the same depth, then fan in to the router.
     got_uncond = {(e["source"], e["target"]) for e in spec["edges"] if not e["conditional"]}
     for pair in (
         ("planner", "rules"),
         ("rules", "pricing"),
         ("rules", "classifier"),
         ("rules", "rag"),
-        ("pricing", "writer"),
-        ("classifier", "writer"),
-        ("rag", "writer"),
+        ("pricing", "triage"),
+        ("classifier", "triage"),
+        ("rag", "triage"),
+        ("critic", "explainer"),
+        ("explainer", "human_gate"),
         ("writer", "reviewer"),
+        ("escalate", "finalize"),
     ):
         assert pair in got_uncond, pair
     assert ("planner", "pricing") not in got_uncond
@@ -95,7 +106,7 @@ def test_architecture_doc_lists_compiled_nodes():
         assert f"`{node}`" in text, f"docs/ARCHITECTURE.md must mention `{node}`"
     # The exact node-name sentence should list them all.
     assert all(name in text for name in (
-        "`safety_guard`, `planner`, `pricing`, `rules`, `classifier`, `rag`, `writer`, `reviewer`, `finalize`"
+        "`safety_guard`, `planner`, `pricing`, `rules`, `classifier`, `rag`, `triage`, `critic`, `explainer`, `human_gate`, `writer`, `reviewer`, `judge`, `escalate`, `finalize`"
     ).split(", "))
     assert "MAX_REVISIONS = 2" in text
     assert "GROUNDING_FLOOR" in text

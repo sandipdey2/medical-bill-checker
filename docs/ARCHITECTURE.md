@@ -88,9 +88,9 @@ flowchart TB
 - **Streamlit (`app.py`).** The Community Cloud (and local) entrypoint. It calls `billcheck.agents.run_review()` **in process**. It does not start, import-run, or HTTP-call the FastAPI service. Secrets from `st.secrets` are copied into the environment when those variables are not already set.
 - **FastAPI (`billcheck/api.py`).** Optional. Exposes `GET /health` and `POST /analyze`, attaches an `X-Request-ID`, and writes allow-listed JSON request logs. It also calls `run_review()`.
 - **MCP server (`billcheck/mcp_server.py`).** Optional, and the third front door to the same graph and tools. Built with the official `mcp` Python SDK (FastMCP, `requirements-mcp.txt`); `app.py` never imports it. It runs over stdio (`python -m billcheck.mcp_server`, what Claude Desktop and Cursor launch) or streamable HTTP (`--transport streamable-http --port 8765`, path `/mcp`, bound to 127.0.0.1). Its tools are thin wrappers, not reimplementations: `review_bill` calls `run_review()` (so the same redaction, safety guard, graph, reviewer loop and review log line apply, with `route="mcp"`); `lookup_price` calls `rates.lookup_rate` / `public_description` and, with a billed amount, `rules.evaluate_line`; `check_ncci` calls `rules.evaluate_bill` and returns its PTP, MUE and duplicate hits; `search_policy` calls `rag.retrieve`; `explain_flags` reads the `params.yaml` thresholds. Resources: `billcheck://flags`, `billcheck://disclaimer`, `billcheck://model-card`. Every tool call logs one allow-listed `event="mcp_tool"` line (tool, status, latency, result count; no arguments). Logs go to stderr on this entrypoint because stdio uses stdout for JSON-RPC.
-- **LangGraph workflow.** `run_review()` compiles `build_graph()` once and `invoke`s it. This is the only orchestration path for a review. When Neon memory is configured, `get_graph(checkpointed=True)` compiles the same graph with a `PostgresSaver` and the review runs as a checkpointed thread; the nodes and edges do not change.
+- **LangGraph workflow.** `run_review()` compiles `build_graph()` once and `invoke`s it. This is the only orchestration path for a review. When Neon memory is configured, `get_graph(checkpointed=True)` compiles the same graph with a `PostgresSaver` and the review runs as a checkpointed thread; the nodes and edges do not change. `run_review(..., hitl=True)` compiles it with a checkpointer (Neon, else in-memory) so the `human_gate` / `escalate` interrupts can pause and resume the run (section 2).
 - **Neon Postgres memory (`billcheck/memory.py`).** Optional and off unless `DATABASE_URL` (or `NEON_DATABASE_URL`) is set. Two stores in one serverless Postgres database: LangGraph checkpoints (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`, created by the library's `setup()`), so every super-step of a review thread can be inspected or resumed; and a `reviews` table with one metadata-only row per review from every front door (`route` = `app`, `api` or `mcp`: status, counts, flag names, letter source, latency, tokens, a summary built from those numbers; no bill text). Read back by the Streamlit "Recent reviews" expander, FastAPI `GET /reviews` and `GET /reviews/{id}`, and the MCP tools `recent_reviews` and `get_review`. Details in [6.2](#62-memory-neon-postgres).
-- **gpt-4o-mini.** The only allowed model (`billcheck.config.ALLOWED_MODEL` / `model_name()`). Used for bill extraction, the inquiry letter, and an optional letter judge, and only when `OPENAI_API_KEY` is set. Without a key, extraction is regex and the letter is a template.
+- **gpt-4o-mini.** The only allowed model (`billcheck.config.ALLOWED_MODEL` / `model_name()`), built in one place (`billcheck/llm.py`: LangChain `ChatOpenAI` and the Pydantic AI `OpenAIChatModel` on the same key and base URL). Used for bill extraction, the critic agent, flag explanations, the inquiry letter and the LLM-as-a-judge, and only when `OPENAI_API_KEY` is set. Without a key, extraction is regex, the critic and judge are deterministic, explanations and the letter are templates.
 - **Committed CMS / NCCI extract and the saved classifier.** Runtime rate lookup, z / robust-z, and NCCI rule checks use `data/processed/cms_geo_rates_2024.parquet`, `ncci_ptp.parquet`, and `ncci_mue.parquet` (code numbers only; no CPT descriptors). The 2023 geo extract is used for lagged classifier features and year-over-year drift. `data/samples/` still holds public HCPCS Level II / ICD-10-CM short descriptions, paraphrased billing-rule passages, and synthetic bills for end-to-end tests. The secondary flag scorer loads `models/flag_classifier.joblib` when present.
 - **`scripts/download_data.py`.** Downloads the official 2023/2024 geography-and-service CSVs and the current practitioner NCCI PTP/MUE zips into `data/raw/` (gitignored, DVC-tracked). Raw files are not what the app reads. A hospital MRF warehouse is **optional / not built**.
 
@@ -127,7 +127,7 @@ Source (generated from `build_graph()`): [`docs/diagrams/02_agent_graph.mmd`](di
 ```mermaid
 %% Generated by scripts/export_graph.py from billcheck.agents.build_graph().
 %% Do not edit by hand; re-run the script after changing the graph.
-%% GRAPH_NODES: safety_guard, planner, pricing, rules, classifier, rag, writer, reviewer, finalize
+%% GRAPH_NODES: safety_guard, planner, pricing, rules, classifier, rag, triage, critic, explainer, human_gate, writer, reviewer, judge, escalate, finalize
 %% SPECIALISTS: pricing, rules, classifier, rag
 %% MAX_REVISIONS: 2
 %% GROUNDING_FLOOR: 0.4
@@ -135,26 +135,43 @@ Source (generated from `build_graph()`): [`docs/diagrams/02_agent_graph.mmd`](di
 flowchart TD
   __start__([START]) --> safety_guard
   safety_guard["safety_guard\nrule-based input guard"]
-  planner["planner\nextract_bill + closed tool list"]
+  planner["planner\nextract_bill (LCEL structured output) + plan"]
   pricing["pricing\nlookup_rate + line_stats"]
-  rules["rules\nevaluate_bill flags"]
+  rules["rules\nevaluate_bill flags (NCCI PTP/MUE, price)"]
   classifier["classifier\nStandardScaler + LogReg score"]
-  rag["rag\nTF-IDF retrieve k=3"]
-  writer["writer\nletter from locked table"]
-  reviewer["reviewer\nrules + optional LLM judge"]
+  rag["rag\nLangChain retriever (TF-IDF) k=3"]
+  triage["triage (router)\ncontent lanes + priority + long-term memory"]
+  critic["critic\nPydantic AI supervisor agent"]
+  explainer["explainer\nLangChain @tool evidence + structured output"]
+  human_gate["human_gate\nLangGraph interrupt() when escalated"]
+  writer["writer\nletter from locked table (LCEL)"]
+  reviewer["reviewer\nrule checks"]
+  judge["judge\nLLM-as-a-judge rubric (LangChain)"]
+  escalate["escalate\ninterrupt() or human_review"]
   finalize["finalize"]
-  safety_guard -.->|blocked / _route_safety| finalize
-  safety_guard -.->|passed / _route_safety| planner
-  classifier --> writer
+  classifier --> triage
+  critic --> explainer
+  escalate --> finalize
+  explainer --> human_gate
   planner --> rules
-  pricing --> writer
-  rag --> writer
+  pricing --> triage
+  rag --> triage
   rules --> classifier
   rules --> pricing
   rules --> rag
   writer --> reviewer
-  reviewer -.->|status = revise, under MAX_REVISIONS=2 / _route_review| writer
-  reviewer -.->|accepted or human_review / _route_review| finalize
+  human_gate -.->|rejected / _route_human| finalize
+  human_gate -.->|approved or not needed / _route_human| writer
+  judge -.->|low score at cap / _route_judge| escalate
+  judge -.->|rubric pass / _route_judge| finalize
+  judge -.->|low score, under MAX_REVISIONS=2 / _route_judge| writer
+  reviewer -.->|revision cap / _route_review| escalate
+  reviewer -.->|rules pass / _route_review| judge
+  reviewer -.->|revise / _route_review| writer
+  safety_guard -.->|blocked / _route_safety| finalize
+  safety_guard -.->|passed / _route_safety| planner
+  triage -.->|flagged / _route_triage| critic
+  triage -.->|clean bill / _route_triage| writer
   finalize --> __end__([END])
 ```
 
@@ -162,50 +179,73 @@ flowchart TD
 
 The compiled `StateGraph` nodes, in the order they are added in `build_graph()`, are:
 
-`safety_guard`, `planner`, `pricing`, `rules`, `classifier`, `rag`, `writer`, `reviewer`, `finalize`.
+`safety_guard`, `planner`, `pricing`, `rules`, `classifier`, `rag`, `triage`, `critic`, `explainer`, `human_gate`, `writer`, `reviewer`, `judge`, `escalate`, `finalize`.
 
 LangGraph also exposes `__start__` and `__end__`. Those are bookkeeping nodes, not functions in `billcheck/agents.py`.
 
-### Edges, parallelism, and the revision cap
+The state schema is a **Pydantic `BaseModel`** (`billcheck.schemas.BillState`), not a `TypedDict`. LangGraph validates the input against it and hands every node a `BillState`; nodes still return partial dicts. Nested findings stay plain dicts (each produced by `model_dump()` of a typed model such as `RouteDecision`, `CriticReport`, `JudgeVerdict`) so checkpoints, the JSON API and the MCP server serialize them unchanged.
 
-- `__start__` → `safety_guard` (unconditional).
-- `safety_guard` has a **conditional** edge `_route_safety`: `blocked` → `finalize`; otherwise → `planner`.
-- From `planner` the graph goes to `rules` first, so `rule_findings` are computed once. `rules` then fans out to `pricing`, `classifier`, and `rag` in parallel (same path length so the writer is not invoked early). Those three nodes edge to `writer`. `classifier` and `rag` do **not** recompute `evaluate_bill`. This is ordinary LangGraph fan-out, not an asyncio thread pool the code starts itself.
-- The locked table prefers dollar strings from `price_findings` (the pricing agent) when present, and uses `rule_findings` as the displayed flags.
-- `writer` → `reviewer` (unconditional).
-- `reviewer` has a **conditional** edge `_route_review`: `status == "revise"` → `writer`; otherwise → `finalize`.
-- `finalize` → `__end__`.
+### Edges, routing, and the revision cap
 
-The revision cap is `max_revisions()` in `billcheck/config.py`, which reads `params.yaml` `reviewer.max_revisions` and falls back to `MAX_REVISIONS = 2`. The grounding floor is `grounding_floor()` from the same YAML block (default 0.4). If the reviewer fails and `revisions` is already 2, `reviewer` swaps in `template_letter`, sets `letter_source` to `template_capped` and `status` to `human_review`, and routes to `finalize`.
+- `__start__` → `safety_guard`. **Conditional** `_route_safety`: `blocked` → `finalize`; otherwise → `planner`.
+- `planner` → `rules` first, so `rule_findings` are computed once. `rules` fans out to `pricing`, `classifier` and `rag` in parallel; all three fan in to `triage` (LangGraph fan-out/fan-in, no thread pool of our own).
+- `triage` is the **router** (`billcheck/router.py`). It builds the locked table, recalls long-term memory for this provider and these codes (`billcheck/store.py`), and decides:
+  - **content-based path**, conditional `_route_triage`: a bill with no flags goes straight to `writer` (no critic or explainer LLM calls on a clean bill); a flagged bill goes to `critic`;
+  - **content-based lanes** by flag type: `pricing_review` (price ratio, robust z, sample cash / negotiated), `coding_edit_review` (NCCI PTP, MUE), `duplicate_review`, `gfe_review` (No Surprises Act $400 threshold);
+  - **priority-based escalation**: each flagged line gets `priority_score = max flag severity + 0.5 x extra flags (max 2) + log10(1 + dollar impact) + 0.5 x times seen before at this provider (max 3)`, mapped to low / medium / high / critical. The queue is sorted by score. `requires_human` is set when the bill priority is high or critical or the dollar impact is at least $1,000 (constants, overridable under `router:` in params.yaml).
+- `critic` → `explainer` → `human_gate` (unconditional). `human_gate` has a **conditional** edge `_route_human`: rejected by the human → `finalize`; approved or no human needed → `writer`.
+- `writer` → `reviewer`. **Conditional** `_route_review`: `revise` → `writer`; revision cap reached → `escalate`; rule checks passed → `judge`.
+- `judge` **conditional** `_route_judge`: rubric pass → `finalize`; low score under the cap → `writer` (the judge's rationale is the feedback); low score at the cap → `escalate`.
+- `escalate` → `finalize` → `__end__`.
 
-`planner` is a **closed, deterministic tool list**. It is documented in code as "ReWOO-style" only in the sense that the tool sequence is fixed up front. It does **not** call an LLM to plan. Extraction (`extract_bill`) also runs *inside* `planner`; there is no separate graph node named extractor.
+There is **no round-robin routing**: work is assigned by content (flag type, clean vs flagged) and by priority, never by turn.
 
-The LLM, when a key is configured and `use_llm` is true, is used in:
+The revision cap is `max_revisions()` (`params.yaml` `reviewer.max_revisions`, default `MAX_REVISIONS = 2`) and is shared by the rule reviewer and the judge. The grounding floor is `grounding_floor()` (default `GROUNDING_FLOOR` = 0.4). If the rule reviewer fails at the cap it swaps in `template_letter` (`letter_source = template_capped`, `status = human_review`) and routes to `escalate`.
 
-- `extract_bill` (called from `planner`)
-- `draft_letter` (called from `writer`)
-- optional `llm_judge` (called from `reviewer`)
+### Human in the loop
 
-Dollar amounts, z-scores, edit hits, and the displayed flags are computed in Python.
+`human_gate` and `escalate` call LangGraph `interrupt()`. This needs a checkpointer, so `run_review(..., hitl=True)` compiles the graph with the Neon `PostgresSaver` when `DATABASE_URL` is set, else a process-wide `InMemorySaver` (so it also works on Streamlit Cloud without a database).
+
+- **Flags stage** (`human_gate`): when the router set `requires_human` or the critic returned `needs_human`, the run pauses before any letter is written. The payload lists the escalated lines with priority, dollar impact, the critic's verdicts and the grounded explanations. The person approves, dismisses false-positive lines (their flags are removed from the locked table and kept as `dismissed_flags`, and they are not written to long-term memory) or rejects (`status = rejected_by_human`, no letter).
+- **Letter stage** (`escalate`): when the letter fails the reviewer or the judge at the revision cap, the person approves it, edits it (`letter_override`; it is redacted and re-checked by the rule reviewer, `letter_source = human_edited`) or rejects it.
+- Resume: `agents.resume_with_decision(thread_id, decision)` sends `Command(resume=HumanDecision)`. Front doors: the Streamlit "Human-in-the-loop approval" toggle and form; FastAPI `POST /analyze` with `"hitl": true`, `GET /reviews/{thread_id}/pending`, `POST /reviews/{thread_id}/decision`. Every decision is stored in `billcheck_hitl_decisions`.
+- With `hitl=False` (the default for the API, MCP and evaluation) nothing pauses; the result records `human_decision.flags.required` and an escalated letter ends as `human_review`, as before.
+
+### Where the LLM is used (gpt-4o-mini only, via the OpenAI-compatible base URL)
+
+All of these run only when a key is configured and `use_llm` is true; each has a deterministic fallback, and a failure is recorded on the result.
+
+| Node / file | Framework | What it does |
+|---|---|---|
+| `planner` → `extract.py` | LangChain LCEL: `ChatPromptTemplate \| ChatOpenAI.with_structured_output(Bill)`; fallback `PydanticOutputParser` | Bill text → typed `Bill` |
+| `critic` → `critic.py` | **Pydantic AI** `Agent(output_type=CriticOutput)` with an output validator (`ModelRetry` on invented line ids or flags) | Supervisor that grades every (line, flag) against all specialists' evidence: confirm / weak_evidence / needs_human |
+| `explainer` → `explainer.py` | LangChain `@tool` evidence (`lookup_price`, `search_policy`) + `ChatPromptTemplate \| with_structured_output(ExplanationSet)` | Plain-language explanation per flag, top of the priority queue first (max 6 lines); each one is rejected if it has a forbidden phrase or a dollar amount not in the locked table |
+| `writer` → `writer.py` | LCEL `ChatPromptTemplate \| ChatOpenAI \| StrOutputParser` | Inquiry letter from the locked table |
+| `judge` → `judge.py` | LangChain `ChatPromptTemplate \| with_structured_output(JudgeScores)` | LLM-as-a-judge: 1-5 score + rationale for flag accuracy, evidence grounding, explanation faithfulness, letter clarity, safety. Pass = all ≥ 3 and mean ≥ 3.5. A forbidden phrase or missing disclaimer forces safety ≤ 2 whatever the model says |
+| `rag` | LangChain `BaseRetriever` (`PolicyRetriever` over the TF-IDF index) in an LCEL chain | Not an LLM; makes retrieval a LangChain runnable |
+
+Dollar amounts, z-scores, edit hits and the displayed flags are always computed in Python. The LLM grades, explains and writes; it never decides a number or a flag.
 
 ### Design decisions and alternatives
 
-- **Rule-based routing instead of an LLM supervisor.** An LLM router would have made the path less reproducible and would have used the model for control flow, not just writing. The alternative was rejected so that safety, rate math, and flags cannot be talked out of their path.
-- **Rules before the other specialists.** The previous four-way fan-out from `planner` forced `classifier` and `rag` to recompute `evaluate_bill`, and a direct `rules` → `writer` edge invoked the writer twice. `rules` now runs first; `pricing`, `classifier`, and `rag` then fan out at the same depth. The code does not start an explicit thread pool; it relies on LangGraph's fan-out.
-- **Displayed flags come from `evaluate_bill`, not the classifier.** The classifier is a secondary `flag_probability` from the real-data markup-outlier model. Using the model as the displayed decision would mix a statistical score with the deterministic edits the letter is supposed to quote.
-- **Evaluator-optimizer loop with a hard cap**, not an unbounded Reflexion-style memory. There is no cross-run *learning* from past mistakes: Neon memory (6.2) persists each review's checkpoints and a metadata row, but nothing feeds earlier reviews back into the writer or reviewer. After two failed revisions the system degrades to a template letter and marks the case for human review, rather than emitting a rejected LLM draft or retrying forever.
-- **Locked table between specialists and the writer.** The alternative (letting the LLM compute or round amounts) is exactly what the reviewer is written to reject.
+- **Deterministic router, LLM critic.** Control flow (which nodes run, when a human is needed) stays rule-based and reproducible; the LLM is used to *review* findings (critic), *explain* them and *judge* the output, not to choose the path. An LLM router was rejected so that safety, rate math and flags cannot be talked out of their path.
+- **Rules before the other specialists**, then fan-in to one router node, so `evaluate_bill` runs once and the writer is invoked once per draft.
+- **Displayed flags come from `evaluate_bill`**, not the classifier; the classifier's `flag_probability` is evidence the critic weighs (a low probability on a price flag makes it `weak_evidence`).
+- **Two evaluators with one shared cap.** The rule reviewer enforces hard constraints (amounts, citations, disclaimer, forbidden phrases); the judge scores quality on a rubric. Either can send the letter back; at the cap the case is escalated to a person instead of looping.
+- **Long-term memory feeds routing, not the letter.** Earlier findings for the same (provider, code, flag) raise priority and are shown to the critic; they never change amounts or add flags.
+- **Locked table between specialists and the writer.** Letting the LLM compute or round amounts is exactly what the reviewer is written to reject.
 
 ### Assumptions
 
 - Sequencing `rules` before `classifier` and `rag` is enough for those nodes to read `rule_findings` without a second rule-engine pass.
-- `MAX_REVISIONS = 2` is enough for a temperature-0 letter that is told to copy amounts and citations verbatim. If the cap is hit, a template is the safe output.
+- `MAX_REVISIONS = 2` is enough for a temperature-0 letter that is told to copy amounts and citations verbatim.
+- Router weights and thresholds are hand-set (not learned); they are plain constants so they can be audited and tuned.
 
 ### Limitations
 
-- The planner does not adapt the tool list to the bill. Every accepted run runs all four specialists and then the writer.
-- Parallelism is graph-level only. There is no streaming of specialist results to the UI.
-- An optional LLM judge can still fail a factually correct letter (for example if the judge JSON is malformed or it scores faithfulness below 0.8). That failure participates in the same revision cap.
+- The planner does not adapt the tool list to the bill; the router only skips the critic/explainer on a clean bill.
+- The in-memory HITL checkpointer is per process: a paused review is lost if the Streamlit container restarts. With `DATABASE_URL` set, paused threads live in Neon and survive restarts.
+- The LLM judge is itself gpt-4o-mini; it can be lenient or harsh. Hard safety rules override it, and offline the heuristic judge fills the same rubric.
 
 ---
 
@@ -376,7 +416,7 @@ sequenceDiagram
         WR->>RV: letter, locked table, passages
         RV->>RV: rule_review: disclaimer, citations, amounts, phrases, grounding
         opt use_llm
-            RV->>LLM: optional llm_judge
+            RV->>LLM: (rule checks only; the LLM judge is the separate judge node, section 2)
             Note over RV,LLM: Faithfulness below 0.8 can fail the review. The judge never replaces rule checks.
         end
         alt review passed
@@ -400,7 +440,7 @@ sequenceDiagram
 4. `planner` records the fixed eight-step plan and calls `extract_bill` (gpt-4o-mini JSON or regex).
 5. `rules` runs first, then `pricing`, `classifier`, and `rag` run in parallel. `pricing` looks up the CMS geography rate for the bill's state (then National), and computes z-scores / robust z against other state-level ratios for that code. `rules` applies official practitioner PTP and MUE (code numbers only), duplicates, allowed-ratio / robust-z flags (`ratio_flag=3.0`, `robust_z_flag=3.0`), and a numeric good-faith-estimate check of billed total ≥ estimate + $400 (explicitly not a legal eligibility decision). Cash / max-negotiated flags fire only when those amounts exist (they do not on CMS rows). `classifier` and `rag` then run on `rule_findings`: the classifier attaches `flag_probability` from 2023 features; `rag` retrieves the top 3 TF-IDF passages.
 6. `writer` builds the locked table and drafts the letter (LLM, or `template_fallback` on error, or `template` without a key).
-7. `reviewer` runs rule checks and, if `use_llm` is true, may call `llm_judge`. Failures loop back to `writer` with feedback until the cap, as described in [section 2](#2-langgraph-agent-graph).
+7. `reviewer` runs rule checks; a pass goes to the `judge` node (LLM-as-a-judge rubric when `use_llm` is true, heuristic otherwise). Failures of either loop back to `writer` with feedback until the shared cap, then `escalate` (human-in-the-loop when enabled), as described in [section 2](#2-langgraph-agent-graph). This sequence diagram predates the router/critic/explainer nodes; section 2 is the authoritative graph.
 8. The Streamlit page shows hospital, line count, billed total, status, extract method, letter source, revision count, grounding score, the line table, illustrative edit hits, the draft letter, and retrieved references.
 
 The FastAPI `POST /analyze` path and the MCP `review_bill` tool are the same graph with text only (no PDF upload on either).
@@ -609,7 +649,8 @@ Reproduce with `python scripts/verify_observability.py path/to/bill.txt --repeat
 | --- | --- |
 | Connection | `psycopg_pool.ConnectionPool` (lazy, `min_size=0`, max 4, `check_connection` so connections dropped when Neon scales to zero are replaced). `autocommit=True`, `dict_row`, `prepare_threshold=None` because Neon's pooled endpoint is PgBouncer in transaction mode. Connect timeout `BILLCHECK_DB_TIMEOUT` (10 s). |
 | Agent memory | `memory.checkpointer()` returns one shared `PostgresSaver` (after `setup()`); `agents.get_graph(checkpointed=True)` compiles the graph with it. `run_review(..., thread_id=None)` runs the review as thread `thread_id or review_id`, so the saver stores a checkpoint per super-step (9 for a typical accepted review). `memory.thread_state(id)` / `memory.thread_history(id)` inspect it; `agents.resume_review(id)` continues a thread that stopped mid-graph (`invoke(None)` from the last checkpoint). |
-| Review history | After the review log line, `run_review` calls `memory.record_review(event, result, route=source)`. The row is built from the allow-listed log event plus flag names counted from the locked table. `ON CONFLICT (review_id) DO NOTHING`. `list_reviews(limit)` / `get_review(id)` read it. |
+| Review history | After the review log line, `run_review` calls `store.record_review(event, result, route=source)` (SQLAlchemy ORM, `billcheck/store.py`). The row is built by `memory.build_row` from the allow-listed log event plus flag names counted from the locked table; the ORM model maps the same `reviews` columns, so existing Neon rows and `memory.list_reviews` / the MCP tools keep working. A resumed HITL review updates its row (upsert). Without `DATABASE_URL` the same tables live in a local SQLite file (`BILLCHECK_SQLITE_PATH`, default `.billcheck/billcheck.db`). |
+| Long-term memory | `billcheck_memory_findings`: one row per (provider, code, flag) with occurrences, total dollar impact, last priority and last review id, upserted after every finished review (lines a human dismissed are skipped). The router's `triage` node calls `store.recall(provider, codes)` and adds a repeat bonus to the priority score; the critic sees the same hits. `billcheck_hitl_decisions` keeps the audit trail of human approvals and dismissals. Tables are created with `metadata.create_all`, which only adds missing tables. Kill switch: `BILLCHECK_LTM=off`. |
 | PHI | The raw bill never reaches Postgres. `run_review` redacts the text before the graph starts; for a PDF it extracts and redacts the text first and checkpoints that instead of the file path. Checkpoints therefore hold redacted text and derived outputs (lines, locked table, passages, letter). The `reviews` table holds no text from the bill at all. |
 | Failure | Any database error logs one `event="memory"` warning (exception class only), marks memory down for 60 s, and the review continues on the plain graph (a checkpoint error mid-run reruns the review without the checkpointer). Tests: `tests/test_memory.py::test_unreachable_db_fails_soft`. |
 | Off switch | No URL, or `BILLCHECK_MEMORY=0`. The offline test suite sets `BILLCHECK_MEMORY=0` for every test not marked `neon`. |
@@ -645,7 +686,7 @@ flowchart TB
   L2["2. Deterministic computation in Python\nRate lookup by code number only.\nNo redistributed AMA CPT descriptors.\nRules, z-scores, and the classifier score\nare computed outside the LLM."]
   L3["3. Locked number table\nWriter may quote billed amounts, sample\nrates, flags, and citations. It must not\nchange numbers or invent official CPT text."]
   L4["4. Rule reviewer — cannot be overridden by the writer\nDisclaimer present, citations present,\nrequired dollar amounts present\nincluding comma-formatted figures,\nno forbidden phrases such as\nyou were overcharged,\ngrounding_score >= GROUNDING_FLOOR 0.4."]
-  L5["5. Optional llm_judge when a key is set\nFaithfulness below 0.8 adds a failure.\nThe judge never replaces the rule verdict."]
+  L5["5. judge node: LLM-as-a-judge rubric\nLow score -> revise, at cap -> escalate.\nForbidden phrase forces safety <= 2."]
   L6["6. Evaluator-optimizer cap\nMAX_REVISIONS = 2. On cap: template_letter,\nletter_source = template_capped,\nstatus = human_review."]
   L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nMCP tool calls log tool name, status, latency only.\nArize hides prompt content by default."]
   OUT["Returned letter and line table\nFlags mean review this line, not a legal finding"]
@@ -662,8 +703,9 @@ flowchart TB
 2. **Deterministic specialists.** Rate lookup by code number only; no AMA CPT codebook. Flags and statistics are computed in Python (`billcheck/rules.py`, `billcheck/stats.py`). The classifier score is secondary.
 3. **Locked table.** `writer` is instructed to copy required dollar strings and citations. Template mode does this mechanically.
 4. **Rule reviewer** (`billcheck/reviewer.py`). Checks for a compact disclaimer, required citations (rule id or source URL), required billed amounts and billed total (including comma-formatted values such as `$1,200.00`), forbidden phrases (including "you were overcharged", "this is fraud", "you should sue", and others listed in `FORBIDDEN_PHRASES`), and `grounding_score >= GROUNDING_FLOOR` (0.4). The writer cannot disable these checks.
-5. **Optional `llm_judge`.** Attached when a key is set and `use_judge` is true. A faithfulness score below 0.8 adds `llm_judge_faithfulness` and fails the review. A judge error is recorded; it does not replace the rule verdict. The judge is not a substitute for the rule checks.
-6. **Revision cap.** `MAX_REVISIONS = 2`, then `template_capped` and `human_review`.
+5. **`judge` node (LLM-as-a-judge, `billcheck/judge.py`).** Runs after the rule reviewer passes. Rubric scores 1-5 for flag accuracy, evidence grounding, explanation faithfulness, letter clarity and safety; pass = all ≥ 3 and mean ≥ 3.5. A forbidden phrase or missing disclaimer forces safety ≤ 2 regardless of the model. The judge never replaces the rule verdict. (`reviewer.llm_judge` is kept for compatibility and now delegates to this module.)
+6. **Revision cap.** `MAX_REVISIONS = 2` (shared by reviewer and judge), then `escalate`: a human approves, edits or rejects the letter when HITL is on, otherwise `human_review`.
+7. **Human gate.** High/critical-priority bills or critic `needs_human` verdicts pause before the letter when HITL is on (LangGraph `interrupt()`).
 7. **Operational controls.** `model_name()` forces gpt-4o-mini. JSON logs are allow-listed. Traces carry only redacted prompts (input redacted before the graph and again at export); `BILLCHECK_TRACE_CONTENT=0` hides prompt and completion content entirely.
 8. **Memory at rest (only with `DATABASE_URL`).** The `reviews` row carries ids, counts, flag names, latency and tokens, never text from the bill. LangGraph checkpoints hold only the redacted state; a PDF is extracted and redacted before the thread starts. A database failure never blocks or changes a review. No automatic retention yet (next step).
 
@@ -683,7 +725,7 @@ flowchart TB
 ### Limitations
 
 - This is not a HIPAA product, a claims-adjudication system, or legal advice. The disclaimer in `billcheck.config.DISCLAIMER` is the intended statement of scope.
-- There is no human-in-the-loop workflow beyond the `human_review` status flag on a capped letter.
+- Human-in-the-loop is opt-in (`hitl=True`; on by default in the Streamlit sidebar, off for the API/MCP unless requested). The in-memory checkpointer used without Neon does not survive a process restart.
 - Safety tests exercise the guard and the reviewer; they do not prove robustness against adaptive attacks.
 
 ---

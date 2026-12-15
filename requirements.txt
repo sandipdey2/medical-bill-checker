@@ -13,10 +13,15 @@ pydantic==2.12.4
 pyyaml==6.0.3
 joblib==1.5.2
 python-dotenv==1.2.1
-openai==2.8.1
+openai==2.54.0
 langgraph==1.0.3
 langchain-core==1.1.0
 langchain-openai==1.0.3
+# Pydantic AI: the critic/supervisor agent (billcheck/critic.py). slim + openai extra only; 2.31.x is the
+# newest line that still works with openai 2.x (langchain-openai 1.0.x needs openai<3).
+pydantic-ai-slim[openai]==2.31.1
+# SQLAlchemy ORM (billcheck/store.py): Neon Postgres when DATABASE_URL is set, local SQLite otherwise.
+sqlalchemy==2.0.59
 fastapi==0.121.2
 uvicorn==0.38.0
 httpx==0.28.1

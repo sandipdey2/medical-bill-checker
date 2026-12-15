@@ -7,7 +7,7 @@ flowchart TB
   L2["2. Deterministic computation in Python\nRate lookup by code number only.\nNo redistributed AMA CPT descriptors.\nRules, z-scores, and the classifier score\nare computed outside the LLM."]
   L3["3. Locked number table\nWriter may quote billed amounts, sample\nrates, flags, and citations. It must not\nchange numbers or invent official CPT text."]
   L4["4. Rule reviewer — cannot be overridden by the writer\nDisclaimer present, citations present,\nrequired dollar amounts present\nincluding comma-formatted figures,\nno forbidden phrases such as\nyou were overcharged,\ngrounding_score >= GROUNDING_FLOOR 0.4."]
-  L5["5. Optional llm_judge when a key is set\nFaithfulness below 0.8 adds a failure.\nThe judge never replaces the rule verdict."]
+  L5["5. judge node: LLM-as-a-judge rubric\nLow score -> revise, at cap -> escalate.\nForbidden phrase forces safety <= 2."]
   L6["6. Evaluator-optimizer cap\nMAX_REVISIONS = 2. On cap: template_letter,\nletter_source = template_capped,\nstatus = human_review."]
   L7["7. Operational controls\ngpt-4o-mini only: model_name ignores other models.\nJSON logs allow-list only: no bill text or secrets.\nMCP tool calls log tool name, status, latency only.\nArize hides prompt content by default."]
   L8["8. Memory at rest — only with DATABASE_URL\nreviews row: ids, counts, flag names,\nlatency, tokens. No bill text or letter.\nCheckpoints hold redacted state only;\na PDF is extracted and redacted first.\nDB down: warn, plain graph, review returns."]

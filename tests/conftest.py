@@ -55,3 +55,8 @@ def _isolate_optional_services(monkeypatch, request):
     if request.node.get_closest_marker("neon") is None:
         # Offline tests never touch a database, even if .env or the shell has DATABASE_URL.
         monkeypatch.setenv("BILLCHECK_MEMORY", "0")
+    # The SQLAlchemy store (reviews + long-term memory) falls back to SQLite; keep it per-test and
+    # out of the repo so tests never see each other's memory.
+    if request.node.get_closest_marker("neon") is None:
+        tmp = request.getfixturevalue("tmp_path")
+        monkeypatch.setenv("BILLCHECK_SQLITE_PATH", str(tmp / "billcheck_test.db"))

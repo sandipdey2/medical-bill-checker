@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .config import DISCLAIMER, llm_configured, model_name, openai_api_key, openai_base_url
+from .config import DISCLAIMER, llm_configured
 from .reviewer import format_usd, required_amount_strings
 
 
@@ -109,18 +109,23 @@ def _writer_prompt(locked: dict, feedback: str = "", previous_letter: str = "") 
     return prompt
 
 
-def llm_letter(locked: dict, feedback: str = "", previous_letter: str = "") -> str:
-    from langchain_openai import ChatOpenAI
+def letter_chain(llm=None):
+    """LCEL: ChatPromptTemplate | ChatOpenAI(gpt-4o-mini) | StrOutputParser.
 
-    llm = ChatOpenAI(
-        model=model_name(),
-        temperature=0,
-        api_key=openai_api_key(),
-        base_url=openai_base_url(),
-    )
-    resp = llm.invoke(_writer_prompt(locked, feedback=feedback, previous_letter=previous_letter))
-    content = resp.content if isinstance(resp.content, str) else str(resp.content)
-    return content.strip()
+    The prompt text is built by _writer_prompt (locked table, hard rules, reviewer feedback) and passed
+    through a single-variable template so LangSmith shows the writer as a prompt -> model -> parser chain."""
+    from langchain_core.output_parsers import StrOutputParser
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from .llm import chat_model
+
+    prompt = ChatPromptTemplate.from_messages([("human", "{writer_prompt}")])
+    return prompt | (llm or chat_model()) | StrOutputParser()
+
+
+def llm_letter(locked: dict, feedback: str = "", previous_letter: str = "") -> str:
+    out = letter_chain().invoke({"writer_prompt": _writer_prompt(locked, feedback=feedback, previous_letter=previous_letter)})
+    return str(out).strip()
 
 
 def draft_letter_detailed(

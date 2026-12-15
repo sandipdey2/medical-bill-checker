@@ -1,6 +1,7 @@
 """Evaluation that does not require an API key: extraction, flags, grounding, and safety.
 
-When a key is present, optional LLM extraction and letter-judge scores are added.
+When a key is present, optional LLM extraction and LLM-as-a-judge rubric scores are added
+(billcheck.judge; offline the same rubric is filled by the deterministic heuristic judge).
 """
 
 from __future__ import annotations
@@ -104,13 +105,36 @@ def _flag_metrics(items) -> dict:
     return {"tp": tp, "fp": fp, "fn": fn, "tn": tn, "precision": prec, "recall": rec}
 
 
-def _letter_and_grounding(items, n: int = 8) -> dict:
+def summarize_judge(verdicts: list[dict]) -> dict:
+    """Mean rubric score per criterion, pass rate and which judge produced the scores."""
+    from billcheck.schemas import JUDGE_CRITERIA
+
+    verdicts = [v for v in verdicts if v and v.get("scores")]
+    if not verdicts:
+        return {"n": 0}
+    out = {
+        "n": len(verdicts),
+        "pass_rate": sum(1 for v in verdicts if v.get("passed")) / len(verdicts),
+        "mean_overall": round(sum(float(v.get("mean") or 0) for v in verdicts) / len(verdicts), 3),
+        "mean_by_criterion": {
+            c: round(sum(int(v["scores"].get(c, 0)) for v in verdicts) / len(verdicts), 3) for c in JUDGE_CRITERIA
+        },
+        "sources": {},
+    }
+    for v in verdicts:
+        out["sources"][v.get("source")] = out["sources"].get(v.get("source"), 0) + 1
+    return out
+
+
+def _letter_and_grounding(items, n: int = 8, use_llm: bool = False) -> dict:
     scores = []
     passed = 0
+    verdicts = []
     for item in items[:n]:
-        result = run_review(text=item.text, use_llm=False)
+        result = run_review(text=item.text, use_llm=use_llm)
         review = result.get("review") or {}
         scores.append(review.get("grounding_score"))
+        verdicts.append(result.get("judge") or {})
         if review.get("passed"):
             passed += 1
     vals = [s for s in scores if s is not None]
@@ -118,6 +142,8 @@ def _letter_and_grounding(items, n: int = 8) -> dict:
         "n": n,
         "mean_grounding": float(sum(vals) / len(vals)) if vals else None,
         "review_pass_rate": passed / n if n else 0.0,
+        # LLM-as-a-judge rubric (billcheck.judge): heuristic offline, gpt-4o-mini when use_llm and a key is set
+        "judge": summarize_judge(verdicts),
     }
 
 
@@ -149,6 +175,8 @@ def run(n_bills: int | None = None, seed: int | None = None) -> dict:
     }
     if llm_configured():
         report["extraction_llm"] = _extraction_accuracy(items[:n_llm], use_llm=True)
+        # Full LLM pipeline (critic, explainer, writer) scored by the gpt-4o-mini judge.
+        report["letters_llm"] = _letter_and_grounding(items, n=min(int(cfg.get("n_llm_letters") or 4), n_bills), use_llm=True)
     write_json(reports_dir() / "llm_eval.json", report)
     return report
 

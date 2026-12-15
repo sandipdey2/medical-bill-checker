@@ -18,6 +18,8 @@ __pycache__/
 artifacts/
 mlruns/
 mlflow.db
+# Local SQLite fallback for billcheck/store.py (reviews + long-term memory)
+.billcheck/
 dvc-storage/
 .dvc/cache/
 .dvc/tmp/

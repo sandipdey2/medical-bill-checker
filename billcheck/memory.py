@@ -174,6 +174,7 @@ def reset() -> None:
         from . import agents
 
         agents._GRAPHS.pop(True, None)
+        agents._GRAPHS.pop("hitl_pg", None)
     except Exception:
         pass
 

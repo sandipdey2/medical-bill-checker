@@ -68,3 +68,18 @@ def test_live_sample_llm_letter_approved_within_revision_cap(live_llm):
     assert int(result.get("revisions") or 0) <= MAX_REVISIONS
     review = result.get("review") or {}
     assert review.get("passed"), review.get("issues")
+
+
+
+@pytest.mark.vocareum
+def test_live_multi_agent_llm_pipeline(live_llm, sample_bill_text):
+    """Critic (Pydantic AI), explainer and judge (LangChain structured output) all run on gpt-4o-mini."""
+    from billcheck.agents import run_review
+
+    result = run_review(text=sample_bill_text, use_llm=True)
+    assert result["critic"]["source"] == "pydantic_ai", result["critic"].get("error")
+    assert result["explanations"]["source"] == "llm", result["explanations"].get("error")
+    assert result["judge"]["source"] == "llm_judge", result["judge"].get("error")
+    assert set(result["judge"]["scores"]) == {"flag_accuracy", "evidence_grounding", "explanation_faithfulness", "letter_clarity", "safety"}
+    assert result["status"] in ("accepted", "human_review")
+

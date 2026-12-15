@@ -76,3 +76,40 @@ def grounding_score(letter: str, passages: list[dict]) -> float:
         if any(m and m in blob for m in markers):
             hits += 1
     return hits / len(passages)
+
+
+def policy_retriever(k: int = 3):
+    """The same TF-IDF index wrapped as a LangChain BaseRetriever (returns Documents).
+
+    Used by the graph's rag node and the search_policy LangChain tool, so LCEL chains can pipe a query
+    straight into it (e.g. RunnableLambda(query_from_flags) | policy_retriever())."""
+    from langchain_core.documents import Document
+    from langchain_core.retrievers import BaseRetriever
+
+    class PolicyRetriever(BaseRetriever):
+        k: int = 3
+
+        def _get_relevant_documents(self, query: str, *, run_manager=None) -> list[Document]:
+            return [
+                Document(
+                    page_content=p["passage"],
+                    metadata={key: p[key] for key in ("rule_id", "title", "source_url", "score")},
+                )
+                for p in retrieve(query, k=self.k)
+            ]
+
+    return PolicyRetriever(k=k)
+
+
+def documents_to_passages(docs) -> list[dict]:
+    """Back to the dict shape the locked table, writer and reviewer already use."""
+    return [
+        {
+            "rule_id": str(d.metadata.get("rule_id")),
+            "title": str(d.metadata.get("title")),
+            "passage": d.page_content,
+            "source_url": str(d.metadata.get("source_url")),
+            "score": float(d.metadata.get("score") or 0.0),
+        }
+        for d in docs
+    ]

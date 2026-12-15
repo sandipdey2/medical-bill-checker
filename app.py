@@ -75,7 +75,7 @@ _purge_stale_billcheck_modules()
 
 import streamlit as st  # noqa: E402
 
-from billcheck.agents import run_review  # noqa: E402
+from billcheck.agents import resume_with_decision, run_review  # noqa: E402
 from billcheck.config import DISCLAIMER, llm_configured, model_name  # noqa: E402
 from billcheck.sample import SAMPLE_BILL_TEXT  # noqa: E402
 
@@ -106,6 +106,13 @@ with st.sidebar:
     else:
         st.warning("No OPENAI_API_KEY: template mode (regex extraction + deterministic letter).")
         use_llm = False
+    hitl = st.checkbox(
+        "Human-in-the-loop approval",
+        value=True,
+        help="When the router escalates a bill (high/critical priority or large dollar impact) or the critic asks "
+        "for a person, the LangGraph run pauses (interrupt) so you can dismiss false positives or reject before "
+        "the letter is drafted. A letter that fails the reviewer/judge at the revision cap also pauses for you.",
+    )
     st.markdown(
         "On Streamlit Community Cloud, add `OPENAI_API_KEY` and optional `OPENAI_BASE_URL` "
         "under **App settings → Secrets**. The graph still runs without a key."
@@ -140,21 +147,19 @@ if st.button("Review bill", type="primary"):
         st.error("Paste bill text or upload a PDF.")
     else:
         with st.spinner("Running the review graph…"):
-            result = run_review(text=text if not pdf_path else "", pdf_path=pdf_path, use_llm=use_llm, source="app")
+            result = run_review(text=text if not pdf_path else "", pdf_path=pdf_path, use_llm=use_llm, source="app", hitl=hitl)
         st.session_state["result"] = result
 
 def _recent_reviews_panel() -> None:
-    """Review history from Neon Postgres. Hidden unless DATABASE_URL is configured; never fails the page."""
+    """Review history via the SQLAlchemy store (Neon when DATABASE_URL is set, else local SQLite)."""
     try:
-        from billcheck import memory
+        from billcheck import store
 
-        if not memory.configured():
+        rows = store.list_reviews(10)
+        if not rows:
             return
-        with st.expander("Recent reviews (Neon memory, metadata only)"):
-            rows = memory.list_reviews(10)
-            if not rows:
-                st.caption("No reviews stored yet, or the database is unreachable.")
-                return
+        label = "Neon Postgres" if store.backend() == "postgresql" else "local SQLite"
+        with st.expander(f"Recent reviews ({label} memory, metadata only)"):
             import pandas as pd
 
             cols = ["created_at", "route", "status", "n_lines", "n_flagged", "letter_source", "latency_ms", "tokens_total", "summary"]
@@ -162,6 +167,109 @@ def _recent_reviews_panel() -> None:
             st.caption("Stored: ids, counts, flag names, latency and tokens. Never bill text, names or letters.")
     except Exception:
         pass
+
+
+def _human_panel(result: dict) -> None:
+    """Approve / dismiss / reject a review paused by the LangGraph interrupt."""
+    pending = result.get("pending_human") or {}
+    tid = result.get("thread_id")
+    st.warning(
+        "Paused for your decision (human-in-the-loop). "
+        + ("High-priority flags need approval before the letter is drafted." if pending.get("stage") == "flags"
+           else "The letter did not pass the reviewer/judge within the revision cap.")
+    )
+    if pending.get("reasons"):
+        st.caption("Why: " + "; ".join(str(r) for r in pending["reasons"]))
+    with st.form(f"hitl_{tid}_{pending.get('stage')}"):
+        dismiss: list[str] = []
+        letter_override = None
+        if pending.get("stage") == "flags":
+            import pandas as pd
+
+            items = pending.get("items") or []
+            view = [
+                {
+                    "line": i.get("line_id"),
+                    "code": i.get("code"),
+                    "flags": ", ".join(i.get("flags") or []),
+                    "priority": i.get("priority"),
+                    "dollar impact": i.get("dollar_impact"),
+                    "seen before": i.get("repeat_hits"),
+                    "critic": "; ".join(f"{(c or {}).get('verdict')} ({(c or {}).get('confidence')})" for c in i.get("critic") or []),
+                }
+                for i in items
+            ]
+            st.dataframe(pd.DataFrame(view), use_container_width=True, hide_index=True)
+            for i in items:
+                for e in i.get("explanations") or []:
+                    if e:
+                        st.markdown(f"- {e}")
+            dismiss = st.multiselect("Dismiss flags on these lines (false positives)", [i.get("line_id") for i in items])
+        else:
+            judge = pending.get("judge") or {}
+            if judge.get("scores"):
+                st.write("Judge scores:", judge["scores"])
+            if (pending.get("review") or {}).get("issues"):
+                st.write("Reviewer issues:", pending["review"]["issues"])
+            letter_override = st.text_area("Edit the letter (optional)", value=pending.get("letter") or "", height=260)
+        note = st.text_input("Note for the audit trail (optional)", max_chars=500)
+        c_ok, c_no = st.columns(2)
+        approve = c_ok.form_submit_button("Approve and continue", type="primary")
+        reject = c_no.form_submit_button("Reject")
+    if approve or reject:
+        decision = {"approved": bool(approve), "dismiss_line_ids": dismiss, "note": note}
+        if letter_override is not None and letter_override.strip() != (pending.get("letter") or "").strip():
+            decision["letter_override"] = letter_override
+        with st.spinner("Resuming the review graph…"):
+            st.session_state["result"] = resume_with_decision(tid, decision, source="app") or result
+        st.rerun()
+
+
+def _agent_panels(result: dict) -> None:
+    """Router, memory, critic, explanations and judge output."""
+    routing = result.get("routing") or {}
+    if routing:
+        st.subheader("Router: lanes and priority")
+        st.caption(
+            f"Path: {routing.get('path')} · bill priority: {routing.get('bill_priority')} · "
+            f"dollar impact: {_fmt_money(routing.get('dollar_impact_total'))} · lanes: {', '.join(routing.get('lanes') or []) or '—'}"
+        )
+        if routing.get("queue"):
+            import pandas as pd
+
+            st.dataframe(
+                pd.DataFrame(routing["queue"])[["line_id", "code", "flags", "lanes", "priority", "priority_score", "dollar_impact", "repeat_hits"]],
+                use_container_width=True, hide_index=True,
+            )
+    recall = (result.get("memory_recall") or {}).get("hits") or []
+    if recall:
+        st.caption(f"Long-term memory: {len(recall)} earlier finding(s) at this provider for these codes ({(result.get('memory_recall') or {}).get('backend')}).")
+    critic = result.get("critic") or {}
+    if critic.get("assessments"):
+        with st.expander(f"Critic agent ({critic.get('source')}): {critic.get('summary')}"):
+            st.dataframe(critic["assessments"], use_container_width=True, hide_index=True)
+            if critic.get("error"):
+                st.caption(f"LLM critic fell back to rules: {critic['error']}")
+    expl = result.get("explanations") or {}
+    if expl.get("items"):
+        st.subheader(f"Why each line was flagged ({expl.get('source')})")
+        for e in expl["items"]:
+            st.markdown(f"- **{e.get('line_id')} · {e.get('flag')}**: {e.get('explanation')}")
+    judge = result.get("judge") or {}
+    if judge.get("scores"):
+        with st.expander(f"LLM-as-a-judge ({judge.get('source')}): mean {judge.get('mean')} / 5, {'pass' if judge.get('passed') else 'fail'}"):
+            st.dataframe(
+                [{"criterion": k, "score": v, "rationale": (judge.get("rationales") or {}).get(k)} for k, v in judge["scores"].items()],
+                use_container_width=True, hide_index=True,
+            )
+    hd = result.get("human_decision") or {}
+    if any(isinstance(v, dict) and v.get("requested") for v in hd.values()):
+        st.caption("Human decisions: " + "; ".join(
+            f"{stage}: {'approved' if v.get('approved') else 'rejected'}" + (f", dismissed {v.get('dismiss_line_ids')}" if v.get("dismiss_line_ids") else "")
+            for stage, v in hd.items() if isinstance(v, dict) and v.get("requested")
+        ))
+    elif (hd.get("flags") or {}).get("required") and not (hd.get("flags") or {}).get("requested"):
+        st.info("The router/critic recommend a human look at this bill (human-in-the-loop is off).")
 
 
 result = st.session_state.get("result")
@@ -173,6 +281,14 @@ if result.get("blocked"):
     st.error(result.get("letter") or "Blocked by the safety guard.")
     _recent_reviews_panel()
     st.stop()
+
+if result.get("status") == "awaiting_human":
+    _agent_panels(result)
+    _human_panel(result)
+    st.stop()
+
+if result.get("status") == "rejected_by_human":
+    st.error("You rejected this review; no letter was finalized.")
 
 bill = result.get("bill") or {}
 locked = result.get("locked") or {}
@@ -238,6 +354,8 @@ if locked.get("ptp") or locked.get("mue") or locked.get("duplicates"):
         st.write("MUE unit limits:", locked["mue"])
     if locked.get("duplicates"):
         st.write("Duplicates:", locked["duplicates"])
+
+_agent_panels(result)
 
 st.subheader("Inquiry letter (draft)")
 st.text_area("Letter", value=result.get("letter") or "", height=320)

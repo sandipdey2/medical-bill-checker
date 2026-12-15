@@ -27,13 +27,19 @@ ASSET_DEST = ROOT / "docs" / "assets" / "agent-graph.mmd"
 # Display labels only. Ids must stay identical to StateGraph.add_node names.
 NODE_LABELS = {
     "safety_guard": "safety_guard\\nrule-based input guard",
-    "planner": "planner\\nextract_bill + closed tool list",
+    "planner": "planner\\nextract_bill (LCEL structured output) + plan",
     "pricing": "pricing\\nlookup_rate + line_stats",
-    "rules": "rules\\nevaluate_bill flags",
+    "rules": "rules\\nevaluate_bill flags (NCCI PTP/MUE, price)",
     "classifier": "classifier\\nStandardScaler + LogReg score",
-    "rag": "rag\\nTF-IDF retrieve k=3",
-    "writer": "writer\\nletter from locked table",
-    "reviewer": "reviewer\\nrules + optional LLM judge",
+    "rag": "rag\\nLangChain retriever (TF-IDF) k=3",
+    "triage": "triage (router)\\ncontent lanes + priority + long-term memory",
+    "critic": "critic\\nPydantic AI supervisor agent",
+    "explainer": "explainer\\nLangChain @tool evidence + structured output",
+    "human_gate": "human_gate\\nLangGraph interrupt() when escalated",
+    "writer": "writer\\nletter from locked table (LCEL)",
+    "reviewer": "reviewer\\nrule checks",
+    "judge": "judge\\nLLM-as-a-judge rubric (LangChain)",
+    "escalate": "escalate\\ninterrupt() or human_review",
     "finalize": "finalize",
 }
 
@@ -45,10 +51,31 @@ DOC_NODES = (
     "rules",
     "classifier",
     "rag",
+    "triage",
+    "critic",
+    "explainer",
+    "human_gate",
     "writer",
     "reviewer",
+    "judge",
+    "escalate",
     "finalize",
 )
+
+CONDITIONAL_LABELS = {
+    ("safety_guard", "finalize"): "blocked / _route_safety",
+    ("safety_guard", "planner"): "passed / _route_safety",
+    ("triage", "critic"): "flagged / _route_triage",
+    ("triage", "writer"): "clean bill / _route_triage",
+    ("human_gate", "writer"): "approved or not needed / _route_human",
+    ("human_gate", "finalize"): "rejected / _route_human",
+    ("reviewer", "writer"): "revise / _route_review",
+    ("reviewer", "judge"): "rules pass / _route_review",
+    ("reviewer", "escalate"): "revision cap / _route_review",
+    ("judge", "finalize"): "rubric pass / _route_judge",
+    ("judge", "writer"): "low score / _route_judge",
+    ("judge", "escalate"): "low score at cap / _route_judge",
+}
 
 
 def compiled_spec() -> dict:
@@ -88,10 +115,6 @@ def mermaid_from_graph() -> str:
     for name in spec["nodes"]:
         label = NODE_LABELS.get(name, name)
         lines.append(f'  {name}["{label}"]')
-    lines += [
-        "  safety_guard -.->|blocked / _route_safety| finalize",
-        "  safety_guard -.->|passed / _route_safety| planner",
-    ]
     skip_pair = {("__start__", "safety_guard"), ("finalize", "__end__")}
     for e in spec["edges"]:
         if e["conditional"]:
@@ -100,9 +123,15 @@ def mermaid_from_graph() -> str:
         if pair in skip_pair or e["source"] in {"__start__", "__end__"} or e["target"] in {"__start__", "__end__"}:
             continue
         lines.append(f'  {e["source"]} --> {e["target"]}')
+    for e in spec["edges"]:
+        if not e["conditional"]:
+            continue
+        pair = (e["source"], e["target"])
+        label = CONDITIONAL_LABELS.get(pair, "conditional")
+        if pair == ("judge", "writer"):
+            label = f"low score, under MAX_REVISIONS={spec['max_revisions']} / _route_judge"
+        lines.append(f"  {pair[0]} -.->|{label}| {pair[1]}")
     lines += [
-        f"  reviewer -.->|status = revise, under MAX_REVISIONS={spec['max_revisions']} / _route_review| writer",
-        "  reviewer -.->|accepted or human_review / _route_review| finalize",
         "  finalize --> __end__([END])",
         "",
     ]

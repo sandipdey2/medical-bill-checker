@@ -6,13 +6,12 @@ Otherwise, and whenever the LLM path fails, a deterministic regex parser is used
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 from pydantic import BaseModel, Field, field_validator
 
-from .config import llm_configured, model_name, openai_api_key, openai_base_url
+from .config import llm_configured
 
 CODE_RE = re.compile(r"\b([A-Z]\d{4}|\d{5}|\d{3}\.\d{1,2}|[A-Z]\d{2}\.\d{1,2})\b")
 MONEY_RE = re.compile(r"\$?\s*([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.[0-9]{1,2})?")
@@ -179,31 +178,45 @@ def extract_regex(text: str) -> Bill:
     )
 
 
+_EXTRACT_SYSTEM = (
+    "Extract a medical bill from the text into the given schema. Use only fields in the schema. For each "
+    "line, copy the description as it appears on the bill (description_as_billed). Do not invent official "
+    "CPT descriptors. Codes may be HCPCS Level II (letter+4 digits), ICD-10-CM, or 5-digit procedure code "
+    "numbers. If a field is missing, use an empty string or omit optional numbers."
+)
+
+
+def extraction_chain(structured_llm=None):
+    """LCEL: ChatPromptTemplate | ChatOpenAI(gpt-4o-mini).with_structured_output(Bill)."""
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from .llm import structured_model
+
+    prompt = ChatPromptTemplate.from_messages([("system", _EXTRACT_SYSTEM), ("human", "TEXT:\n{text}")])
+    return prompt | (structured_llm or structured_model(Bill, seed=42))
+
+
+def _extract_llm_json(text: str) -> Bill:
+    """Older path: free-text JSON reply parsed by PydanticOutputParser (kept as a fallback for proxies
+    that reject tool calls)."""
+    from langchain_core.output_parsers import PydanticOutputParser
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from .llm import chat_model
+
+    parser = PydanticOutputParser(pydantic_object=Bill)
+    prompt = ChatPromptTemplate.from_messages(
+        [("system", _EXTRACT_SYSTEM + "\n{format_instructions}"), ("human", "TEXT:\n{text}\n\nJSON:")]
+    ).partial(format_instructions=parser.get_format_instructions())
+    return (prompt | chat_model(seed=42) | parser).invoke({"text": text})
+
+
 def _extract_llm(text: str) -> Bill:
-    from langchain_openai import ChatOpenAI
-    llm = ChatOpenAI(
-        model=model_name(),
-        temperature=0,
-        api_key=openai_api_key(),
-        base_url=openai_base_url(),
-        seed=42,
-    )
-    schema = Bill.model_json_schema()
-    prompt = (
-        "Extract a medical bill from the text into JSON that matches this schema. "
-        "Use only fields in the schema. For each line, copy the description as it appears "
-        "on the bill (description_as_billed). Do not invent official CPT descriptors. "
-        "Codes may be HCPCS Level II (letter+4 digits), ICD-10-CM, or 5-digit procedure "
-        "code numbers. If a field is missing, use an empty string or omit optional numbers.\n\n"
-        f"SCHEMA:\n{json.dumps(schema)}\n\nTEXT:\n{text}\n\nJSON:"
-    )
-    resp = llm.invoke(prompt)
-    content = resp.content if isinstance(resp.content, str) else str(resp.content)
-    content = content.strip()
-    if content.startswith("```"):
-        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
-    data = json.loads(content)
-    bill = Bill.model_validate(data)
+    try:
+        bill = extraction_chain().invoke({"text": text})
+        bill = bill if isinstance(bill, Bill) else Bill.model_validate(bill)
+    except Exception:
+        bill = _extract_llm_json(text)
     bill.extract_method = "llm"
     for i, line in enumerate(bill.lines, start=1):
         if not line.line_id:

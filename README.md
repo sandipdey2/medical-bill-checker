@@ -27,7 +27,13 @@ Use only fictional or de-identified examples in this repository. Do not upload r
 | `StandardScaler` + `LogisticRegression` markup-outlier scorer (P3) | Built; trained on real CMS 2023 features / 2024 labels |
 | Synthetic bills with planted labels for **e2e tests only**; optional tiny NumPy MLP GAN (P5) | Built |
 | TF-IDF RAG over paraphrased CMS/NCCI passages with source URLs (P6) | Built |
-| LangGraph: safety guard, planner, rules first, then pricing, classifier, and RAG in parallel, writer, rule reviewer (max 2 revisions) | Built |
+| LangGraph: safety guard, planner, rules first, then pricing, classifier, and RAG in parallel, router (`triage`), critic, explainer, human gate, writer, rule reviewer, LLM-as-a-judge, escalation (max 2 revisions shared by reviewer and judge). State schema is a Pydantic `BaseModel` (`billcheck/schemas.py`) | Built |
+| Router (`billcheck/router.py`): content-based lanes by flag type (pricing / NCCI coding edit / duplicate / GFE), clean-bill fast path, priority-based escalation by severity, dollar impact and long-term-memory repeats | Built |
+| Critic / supervisor agent (`billcheck/critic.py`): **Pydantic AI** `Agent` with typed `CriticOutput` and an output validator; deterministic fallback | Built (LLM path needs `OPENAI_API_KEY`) |
+| Grounded flag explanations (`billcheck/explainer.py`): LangChain `@tool` evidence + `ChatPromptTemplate` + `with_structured_output`, every item validated against the locked table | Built (template fallback) |
+| LLM-as-a-judge (`billcheck/judge.py`): LangChain rubric (flag accuracy, grounding, explanation faithfulness, clarity, safety) as a graph node; low score → revise or escalate; also in `llm_eval` and as a LangSmith evaluator | Built (heuristic judge offline) |
+| Human in the loop: LangGraph `interrupt()` + checkpointer (Neon or in-memory) before the letter on escalated bills and on a letter that fails at the cap; Streamlit approval form, FastAPI `/reviews/{thread_id}/pending` and `/decision` | Built |
+| SQLAlchemy store (`billcheck/store.py`): `reviews` history, long-term memory (`billcheck_memory_findings`), HITL audit table; Neon when `DATABASE_URL` is set, local SQLite otherwise | Built |
 | FastAPI (`billcheck/api.py`) and Streamlit (`app.py` at repo root, in-process graph) | Built |
 | MCP server (`billcheck/mcp_server.py`, official `mcp` SDK / FastMCP): `review_bill`, `lookup_price`, `check_ncci`, `search_policy`, `explain_flags` (+ `recent_reviews`, `get_review` with Neon memory) over stdio or streamable HTTP | Built (optional, `requirements-mcp.txt`). Verified 2026-12-01 on the Linux build box: stdio and streamable-HTTP tool lists and calls, plus 9 in-memory SDK tests. Not yet tried inside Claude Desktop or Cursor |
 | Neon Postgres memory (`billcheck/memory.py`): LangGraph `PostgresSaver` checkpoints per review thread (inspect / resume) + a metadata-only `reviews` history table written by every front door; MCP `recent_reviews` / `get_review`, FastAPI `GET /reviews`, Streamlit "Recent reviews" expander | Built, off unless `DATABASE_URL` is set. Verified 2026-12-01 against a real Neon database (`pytest -m neon`: 4 live tests) |
@@ -52,6 +58,24 @@ There are three front doors to the same graph and tools. The Streamlit app, the 
 When `DATABASE_URL` is set, all three front doors also share [Neon Postgres memory](#memory-neon-postgres): the graph is checkpointed per review thread and each review leaves one metadata-only row in a `reviews` table.
 
 ![BillCheck LangGraph agent graph](docs/diagrams/02_agent_graph.png)
+
+### Multi-agent data flow (final round)
+
+1. **Specialists in parallel.** `rules` (CMS NCCI PTP / MUE, duplicates, price ratios) runs first; `pricing`, `classifier` and `rag` (a LangChain retriever) then run in parallel and fan in.
+2. **Router (`triage`).** Builds the locked number table, recalls long-term memory for this provider and these codes, sends a clean bill straight to the writer, assigns each flagged line to review lanes by flag type and ranks lines by a priority score (severity, dollar impact, repeats). High/critical priority or ≥ $1,000 impact sets `requires_human`.
+3. **Critic (Pydantic AI).** A supervisor agent grades every (line, flag) against all the specialists' evidence: confirm, weak_evidence (e.g. the classifier disagrees) or needs_human (e.g. a possible duplicate). It cannot add or remove flags.
+4. **Explainer (LangChain tools + structured output).** Plain-language, evidence-grounded explanations for the top of the priority queue; any item with an invented amount or unsafe wording is replaced by a template.
+5. **Human gate.** With HITL on, escalated bills pause (`interrupt()`) so a person can dismiss false positives or reject before any letter is written.
+6. **Writer → rule reviewer → LLM judge.** The writer drafts from the locked table; the rule reviewer enforces amounts, citations and the disclaimer; the judge scores a 5-criterion rubric. Either can send the draft back (shared cap of 2); at the cap the case escalates to a person.
+7. **Memory.** The finished review's flags are written to long-term memory (SQLAlchemy; Neon or SQLite), so the next bill from the same provider is triaged with that history.
+
+HITL over the API:
+
+```bash
+curl -s -X POST localhost:8000/analyze -H 'content-type: application/json' -d '{"text": "...", "hitl": true}'   # -> status "awaiting_human", thread_id, pending_human
+curl -s localhost:8000/reviews/<thread_id>/pending
+curl -s -X POST localhost:8000/reviews/<thread_id>/decision -H 'content-type: application/json' -d '{"approved": true, "dismiss_line_ids": ["L4"], "note": "repeat draw was ordered"}'
+```
 
 Dollar amounts, z-scores, and edit hits are computed in Python and placed in a locked table. The writer may quote them; the reviewer rejects a draft that changes them, omits the disclaimer, skips citations, or uses forbidden phrases such as “you were overcharged.”
 
@@ -192,6 +216,8 @@ What was verified (2026-12-01, Linux build box, Python 3.12): `tests/test_mcp_se
 
 BillCheck can remember reviews in a [Neon](https://neon.tech) serverless Postgres database. It is **off by default**: with no `DATABASE_URL`, nothing connects, `psycopg` is never imported, and the app, API and MCP server behave exactly as before. The code is in [`billcheck/memory.py`](billcheck/memory.py).
 
+**SQLAlchemy layer and SQLite fallback.** [`billcheck/store.py`](billcheck/store.py) is an ORM over the same `reviews` table plus two new tables: `billcheck_memory_findings` (long-term memory: one row per provider, code and flag with occurrences, dollar impact and last seen; recalled by the router) and `billcheck_hitl_decisions` (human approvals and dismissals). With `DATABASE_URL` it uses Neon through `postgresql+psycopg`; without it, a local SQLite file (`BILLCHECK_SQLITE_PATH`, default `.billcheck/billcheck.db`, git-ignored). `create_all` only creates missing tables, so existing Neon data is untouched. `BILLCHECK_LTM=off` disables it.
+
 There are two kinds of memory, both in one database:
 
 | Memory | What it is | Tables |
@@ -224,7 +250,7 @@ You can also put `DATABASE_URL=...` in your local `.env` (git-ignored). `BILLCHE
 
 Where to see it:
 
-- **Streamlit:** a "Recent reviews (Neon memory, metadata only)" expander under the results, shown only when a database is configured.
+- **Streamlit:** a "Recent reviews (Neon / local SQLite memory, metadata only)" expander under the results, read through the SQLAlchemy store.
 - **FastAPI:** `POST /analyze` returns `review_id` (and `thread_id`, and accepts an optional `thread_id`); `GET /reviews?limit=20` and `GET /reviews/{review_id}`.
 - **MCP:** `recent_reviews(limit=10)` and `get_review(review_id)` (the row plus the thread's checkpoint steps). Both return `configured=false` without a database.
 

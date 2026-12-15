@@ -164,45 +164,18 @@ def rule_review(letter: str, locked: dict, passages: list[dict] | None = None) -
 
 
 def llm_judge(letter: str, locked: dict) -> dict | None:
-    """Optional faithfulness judge. Returns None when no API key is configured."""
+    """Optional LLM judge (legacy keys). Returns None when no API key is configured.
+
+    Delegates to billcheck.judge (LangChain ChatPromptTemplate + with_structured_output rubric) and maps
+    the rubric onto the original faithfulness / coverage / has_disclaimer keys."""
     if not llm_configured():
         return None
-    try:
-        from langchain_openai import ChatOpenAI
-        import json
+    from .judge import evaluate, legacy_judge_dict
 
-        from .config import model_name, openai_api_key, openai_base_url
-
-        llm = ChatOpenAI(
-            model=model_name(),
-            temperature=0,
-            api_key=openai_api_key(),
-            base_url=openai_base_url(),
-        )
-        prompt = (
-            "Score this inquiry letter. Reply with JSON only: "
-            '{"faithfulness": 0-1, "coverage": 0-1, "has_disclaimer": true/false, "notes": "..."} . '
-            "Faithfulness is 0 if any dollar amount disagrees with the locked table. "
-            "This is an educational letter; it must not say the patient was overcharged.\n\n"
-            f"LOCKED:\n{json.dumps(locked, default=str)[:4000]}\n\nLETTER:\n{letter[:4000]}"
-        )
-        resp = llm.invoke(prompt)
-        content = resp.content if isinstance(resp.content, str) else str(resp.content)
-        content = content.strip()
-        if content.startswith("```"):
-            import re as _re
-
-            content = _re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
-        data = json.loads(content)
-        return {
-            "faithfulness": float(data.get("faithfulness", 0)),
-            "coverage": float(data.get("coverage", 0)),
-            "has_disclaimer": bool(data.get("has_disclaimer", False)),
-            "notes": str(data.get("notes") or ""),
-            "source": "llm_judge",
-        }
-    except Exception as exc:
-        return {"source": "llm_judge_error", "error_type": type(exc).__name__}
+    verdict = evaluate(letter, locked, rule_review=rule_review(letter, locked), use_llm=True)
+    if verdict.get("source") != "llm_judge":
+        return {"source": "llm_judge_error", "error_type": (verdict.get("error") or "").split(" ", 1)[0].split(":", 1)[0]}
+    return legacy_judge_dict(verdict)
 
 
 def review(letter: str, locked: dict, passages: list[dict] | None = None, use_judge: bool = True) -> dict:
