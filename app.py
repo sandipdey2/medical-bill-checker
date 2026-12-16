@@ -309,7 +309,14 @@ def _agent_panels(result: dict) -> None:
     critic = result.get("critic") or {}
     if critic.get("assessments"):
         with st.expander(f"Critic agent ({critic.get('source')}): {critic.get('summary')}"):
-            st.dataframe(critic["assessments"], width="stretch", hide_index=True)
+            st.dataframe(
+                critic["assessments"], width="stretch", hide_index=True,
+                column_config={"rationale": st.column_config.TextColumn("rationale", width="large")},
+            )
+            # Tables clip long cell text, so list each rationale in full underneath.
+            for a in critic["assessments"]:
+                if a.get("rationale"):
+                    st.markdown(f"- **{a.get('line_id')} · {a.get('flag')}**: {a['rationale']}")
             if critic.get("error"):
                 st.caption(f"LLM critic fell back to rules: {critic['error']}")
     expl = result.get("explanations") or {}
@@ -323,7 +330,11 @@ def _agent_panels(result: dict) -> None:
             st.dataframe(
                 [{"criterion": k, "score": v, "rationale": (judge.get("rationales") or {}).get(k)} for k, v in judge["scores"].items()],
                 width="stretch", hide_index=True,
+                column_config={"rationale": st.column_config.TextColumn("rationale", width="large")},
             )
+            for k, v in (judge.get("rationales") or {}).items():
+                if k in judge["scores"] and v:
+                    st.markdown(f"- **{k}**: {v}")
     hd = result.get("human_decision") or {}
     if any(isinstance(v, dict) and v.get("requested") for v in hd.values()):
         st.caption("Human decisions: " + "; ".join(

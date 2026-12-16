@@ -208,6 +208,7 @@ The live sections come from `python -m billcheck.llm_eval` with the key set (202
 | What was verified | Evidence |
 | --- | --- |
 | Deployed Streamlit app reviewing the demo bill with gpt-4o-mini (accepted, 0 revisions, grounding 1.0) | `screenshots/01-app-streamlit-cloud-llm.png` |
+| Deployed Streamlit app, 2026-12-15 UI: router and triage brief, critic, human-in-the-loop pause and suggestion, LLM-as-a-judge (mean 4.0/5 for that run), patient summary, call script, payer letter, agent sidebar | `screenshots/02-app-cloud-router-triage.png` to `screenshots/07-app-cloud-summary-agent-ncci.png` |
 | FastAPI flags high charges and clears near-Medicare ones | `screenshots/11-api-flagged-vs-clean-bill.png` |
 | FastAPI `/health` and `/analyze` JSON fields | `screenshots/fastapi1.png`, `screenshots/fastapi2.png` |
 | Grafana Cloud Loki push and read-back, plus the metrics dashboard | `screenshots/39-obs-grafana-cloud-dashboard-buildbox.png` |
