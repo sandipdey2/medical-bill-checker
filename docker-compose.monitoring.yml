@@ -5,8 +5,11 @@
 #   API http://127.0.0.1:8000/health
 #   Loki http://127.0.0.1:3100
 #   Grafana http://127.0.0.1:3000 (anonymous Viewer, dashboard "BillCheck logs (Loki)")
-# Host ports bind to 127.0.0.1 only. The API starts in template mode unless you
-# pass OPENAI_API_KEY as a compose environment variable (do not commit secrets).
+# Host ports bind to 127.0.0.1 only. The api service passes OPENAI_API_KEY and
+# OPENAI_BASE_URL from the host environment or the local .env file into the container
+# (see the api environment block below). If they are not set they arrive empty, which
+# the app treats as unset, so the API starts in template mode (do not commit secrets).
+# With a Vocareum key, also set OPENAI_BASE_URL=https://openai.vocareum.com/v1.
 name: billcheck-monitoring
 
 networks:
@@ -21,6 +24,9 @@ services:
     environment:
       BILLCHECK_LOG_FILE: /app/logs/billcheck.jsonl
       BILLCHECK_LOG_JSON: "1"
+      # Pass-through from the host shell or .env; empty means unset (template mode).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
     volumes:
       - billcheck-logs:/app/logs
     networks: [billcheck-monitoring]
