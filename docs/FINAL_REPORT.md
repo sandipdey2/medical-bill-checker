@@ -211,6 +211,7 @@ The live sections come from `python -m billcheck.llm_eval` with the key set (202
 | Prefect: flow `billcheck-mlops-pipeline` (deployment `weekly-local`) completed in 44 s, 8 of 8 task runs completed (2026-12-16) | `screenshots/22-mlops-prefect-dashboard.png`, `screenshots/23-mlops-prefect-flow-run.png` |
 | Local Docker API `POST /analyze` on the sample bill with `use_llm` true: `extract_method` `llm`, `status` accepted, `llm_judge` present, 0 matches for `AuthenticationError` / `template_fallback` / `llm_call_failed` (2026-12-16) | `screenshots/41-local-docker-api-analyze-llm.png` |
 | Long-term memory on local SQLite (no `DATABASE_URL`): store and memory tests 24 passed; one offline review on the sample bill wrote 1 review row and 3 memory findings, backend `sqlite` (2026-12-16) | `screenshots/42-tests-sqlite-long-term-memory-mac.png` |
+| MCP client over stdio with live gpt-4o-mini (Vocareum): `scripts/mcp_client_demo.py --live` reports 14/14 checks passed, including `ask_about_bill` (source `llm_agent`) and `review_bill_image` (vision, letter `llm`) (2026-12-16) | `screenshots/43-mcp-client-live-vocareum-mac.png` |
 | DVC pipeline: 8 stages (`dvc stage list`, 2026-12-16) | `screenshots/21-mlops-dvc-stage-list.png` |
 | DVC metrics and Evidently drift report (4 of 9 features drifted, share 0.444) | `screenshots/20-mlops-dvc-metrics.png`, `screenshots/dvcrun.png`, `screenshots/drift.png` |
 | Whole pipeline re-run step by step with outputs (live gpt-4o-mini, 2026-12-15, 0 cell errors) | `notebooks/BillCheck_Final_Capstone.ipynb` (and `.html`) |
