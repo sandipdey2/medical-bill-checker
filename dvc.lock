@@ -197,7 +197,7 @@ stages:
     outs:
     - path: reports/welch_stats.json
       hash: md5
-      md5: bd16667724fa84e701e75eab7908e583
+      md5: 44991ff05b4405515032590d3aa7e24f
       size: 1412
   drift_stats:
     cmd: python -m billcheck.drift_stats
@@ -260,20 +260,20 @@ stages:
     deps:
     - path: billcheck/agents.py
       hash: md5
-      md5: 816d91fc49ef21be5d8e289939c562b2
-      size: 13924
+      md5: db6de7fec91bb292b8d6e5cd49099a24
+      size: 35290
     - path: billcheck/extract.py
       hash: md5
-      md5: 879cde958d46c6568c47947a2c06b412
-      size: 8083
+      md5: f02ebf87a8db4e3e268876a79af3b855
+      size: 12419
     - path: billcheck/llm_eval.py
       hash: md5
-      md5: 8c3a1b0246f8fa7c176354db78496282
-      size: 5752
+      md5: 495ec39388cc5345d27854bca2e5c38c
+      size: 7612
     - path: billcheck/rules.py
       hash: md5
-      md5: c9979aba8c25c2125bffb2416fa7ecbc
-      size: 8653
+      md5: ba07ffcdd741a0a63ae0a884d9f869f7
+      size: 9090
     - path: billcheck/synth.py
       hash: md5
       md5: 7fc73a974c4ebd78c5df9ba189f83c5c
@@ -298,5 +298,5 @@ stages:
     outs:
     - path: reports/llm_eval.json
       hash: md5
-      md5: b9fe16cc53a251182f1f01a00325c5fe
-      size: 1369
+      md5: bc5b55a1e04e46beafa7f3c65d195744
+      size: 2423

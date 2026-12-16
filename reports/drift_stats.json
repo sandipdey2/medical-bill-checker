@@ -4,10 +4,10 @@
     {
       "column": "medicare_avg_submitted",
       "ks_stat": 0.005827619358199532,
-      "ks_p": 0.0006558662760343688,
+      "ks_p": 0.0006558662760343687,
       "psi": 0.0001265561840410212,
       "psi_band": "stable",
-      "ks_p_bh": 0.0013117325520687376,
+      "ks_p_bh": 0.0013117325520687374,
       "ks_significant": true,
       "decision": "stable"
     },
@@ -24,10 +24,10 @@
     {
       "column": "ratio",
       "ks_stat": 0.02328083111338869,
-      "ks_p": 5.119338857508554e-56,
+      "ks_p": 5.1193388575085535e-56,
       "psi": 0.002660584422435012,
       "psi_band": "stable",
-      "ks_p_bh": 2.0477355430034218e-55,
+      "ks_p_bh": 2.0477355430034214e-55,
       "ks_significant": true,
       "decision": "stable"
     },

@@ -1,5 +1,5 @@
 {
-  "threshold": 0.4057446588566071,
+  "threshold": 0.4057446588566062,
   "C": 4.0,
   "feature_names": [
     "log_tot_services",

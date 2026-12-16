@@ -73,7 +73,7 @@
   "synthetic_llm": {
     "n": 5,
     "sources": {
-      "llm": 5
+      "template_fallback": 5
     },
     "planted_issue_detected_rate": 0.8,
     "by_issue": {
@@ -84,15 +84,15 @@
       "ptp": 1.0
     },
     "regex_round_trip_rate": 1.0,
-    "n_with_trick": 4
+    "n_with_trick": 0
   },
   "extraction_llm": {
-    "n_predicted_lines": 24,
-    "code_match": 0.9166666666666666,
-    "units_match_given_code": 0.9166666666666666,
-    "charge_match_given_code": 0.9166666666666666,
+    "n_predicted_lines": 22,
+    "code_match": 1.0,
+    "units_match_given_code": 1.0,
+    "charge_match_given_code": 1.0,
     "methods": {
-      "llm": 10
+      "regex_fallback": 10
     },
     "used_llm": true,
     "matcher": "position_or_code_units_charge"
@@ -104,16 +104,16 @@
     "judge": {
       "n": 4,
       "pass_rate": 1.0,
-      "mean_overall": 4.65,
+      "mean_overall": 4.8,
       "mean_by_criterion": {
-        "flag_accuracy": 4.25,
-        "evidence_grounding": 4.5,
-        "explanation_faithfulness": 4.5,
+        "flag_accuracy": 4.0,
+        "evidence_grounding": 5.0,
+        "explanation_faithfulness": 5.0,
         "letter_clarity": 5.0,
         "safety": 5.0
       },
       "sources": {
-        "llm_judge": 4
+        "heuristic_fallback": 4
       }
     }
   }

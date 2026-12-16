@@ -22,7 +22,7 @@
     "welch": {
       "t": 1.0690871780616755,
       "df": 4127.498184924774,
-      "p_value": 0.2850929063078415,
+      "p_value": 0.2850929063078414,
       "mean_diff": 0.042308905855004575
     },
     "note": "Two-sided Welch t-test of this column for markup-outlier (y=1) versus other rows. The classifier label is a submitted-to-allowed percentile, so this test is descriptive and is not a causal finding."
