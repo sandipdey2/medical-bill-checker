@@ -10,10 +10,10 @@ Status key:
 
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
-| Presentation structure and clarity | 15-minute talk covering all seven sections, understandable to technical and non-technical audiences | FINAL_REPORT §1–§7 follow the seven sections in order. Appendix A gives the slide-by-slide outline and timing. Plain-language problem statement in §1; technical detail in §2/§4 and [ARCHITECTURE.md](ARCHITECTURE.md) | In repo (outline); **Author action**: deck follows the same order |
-| Professional communication | Clear, concise, organised; visuals support understanding | Diagrams in [`docs/diagrams/`](diagrams/) (system context, agent graph, data pipeline, review sequence, train/eval, deployment, safety layers, memory and HITL, LLM features data flow; all re-rendered 2026-12-15); evaluation plots in `reports/*.png`; run evidence in `screenshots/` | In repo; delivery is **Author action** |
-| Time management | Within 15 minutes, no section omitted | FINAL_REPORT Appendix A: seven sections, 14 minutes plus 1 minute buffer | Plan in repo; **Author action** to rehearse |
-| Presentation submission | Presentation file uploaded on the Submit Project page before the defense (triggers the Calendly email) | Not a repository item | **Author action** |
+| Presentation structure and clarity | 15-minute talk covering all seven sections, understandable to technical and non-technical audiences | FINAL_REPORT §1–§7 follow the seven sections in order. Appendix A gives the slide-by-slide outline and timing. Plain-language problem statement in §1; technical detail in §2/§4 and [ARCHITECTURE.md](ARCHITECTURE.md) | Will be done in Project 8 |
+| Professional communication | Clear, concise, organised; visuals support understanding | Diagrams in [`docs/diagrams/`](diagrams/) (system context, agent graph, data pipeline, review sequence, train/eval, deployment, safety layers, memory and HITL, LLM features data flow; all re-rendered 2026-12-15); evaluation plots in `reports/*.png`; run evidence in `screenshots/` | Will be done in Project 8 |
+| Time management | Within 15 minutes, no section omitted | FINAL_REPORT Appendix A: seven sections, 14 minutes plus 1 minute buffer | Will be done in Project 8 |
+| Presentation submission | Presentation file uploaded on the Submit Project page before the defense (triggers the Calendly email) | Not a repository item | Will be done in Project 8 |
 
 ## Technical understanding and integration
 
@@ -41,7 +41,7 @@ Status key:
 
 | Criterion | What the rubric asks | Where it is covered | Status |
 | --- | --- | --- | --- |
-| Responsiveness during defense | Answers grounded in the implementation, analysis and paper: design choices, integration, ethics, limitations, deployment | All answers can be traced to FINAL_REPORT §2–§7 and the files they cite. Real-world deployment considerations are in §7. Limitations are in §6, SUBMISSION.md and each ARCHITECTURE.md section | In repo (source material); delivery is **Author action** |
+| Responsiveness during defense | Answers grounded in the implementation, analysis and paper: design choices, integration, ethics, limitations, deployment | All answers can be traced to FINAL_REPORT §2–§7 and the files they cite. Real-world deployment considerations are in §7. Limitations are in §6, SUBMISSION.md and each ARCHITECTURE.md section | Will be done in Project 8 |
 | Professional readiness | Skills showcased (technical, analytical, ethical, communication) and future improvements | FINAL_REPORT §7 skills table, next steps (including auth on the MCP HTTP transport, a Neon memory retention policy and row-level security) and deployment requirements; NB Steps 19 and 21–22 | In repo |
 
 ## Accuracy checks performed for this submission (2026-11-30) — historical; test counts superseded by the 2026-12-15 check
