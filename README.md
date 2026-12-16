@@ -360,7 +360,9 @@ What was verified (2026-12-01, Linux build box, Python 3.12, Neon project `billc
 
 Run evidence captured on 2026-11-30 (deployed app, FastAPI, DVC, LangSmith, Phoenix, Grafana, Docker compose stack) is in [`screenshots/`](screenshots/). Its [README](screenshots/README.md) lists what each image shows and the numbers visible in it.
 
-**App UI (2026-12-15):** [`screenshots/02-app-cloud-router-triage.png`](screenshots/02-app-cloud-router-triage.png) to [`07-app-cloud-summary-agent-ncci.png`](screenshots/07-app-cloud-summary-agent-ncci.png) are the author's Streamlit Cloud captures of the current UI with gpt-4o-mini: the router queue with the triage brief and assigned reviewer, the extraction self-check, the critic table, the human-in-the-loop pause and suggestion, the LLM-as-a-judge result for that run, the patient summary, call script and payer letter, and the agent sidebar. The other screenshots are from 2026-11-30; 01 still shows the bill input and line review table. Screenshots of a local run are still to come. The headless AppTest runs in `tests/test_app_flow.py` and the executed notebook are further evidence for this round.
+**App UI (2026-12-15):** [`screenshots/02-app-cloud-router-triage.png`](screenshots/02-app-cloud-router-triage.png) to [`07-app-cloud-summary-agent-ncci.png`](screenshots/07-app-cloud-summary-agent-ncci.png) are the author's Streamlit Cloud captures of the current UI with gpt-4o-mini: the router queue with the triage brief and assigned reviewer, the extraction self-check, the critic table, the human-in-the-loop pause and suggestion, the LLM-as-a-judge result for that run, the patient summary, call script and payer letter, and the agent sidebar. 01 still shows the bill input and line review table (2026-11-30).
+
+**Local run (2026-12-16, author's Mac):** [`21-mlops-dvc-stage-list.png`](screenshots/21-mlops-dvc-stage-list.png) (8 DVC stages), [`22-mlops-prefect-dashboard.png`](screenshots/22-mlops-prefect-dashboard.png) and [`23-mlops-prefect-flow-run.png`](screenshots/23-mlops-prefect-flow-run.png) (Prefect flow `billcheck-mlops-pipeline`, deployment `weekly-local`, Completed in 44 s, 8 of 8 tasks), [`34-obs-docker-desktop-stack-running.png`](screenshots/34-obs-docker-desktop-stack-running.png) and [`35-obs-docker-desktop-api-health-logs.png`](screenshots/35-obs-docker-desktop-api-health-logs.png) (compose stack: api, Loki, Alloy, Grafana running; `/health` 200 with JSON logs), and [`40-tests-vocareum-live-mac.png`](screenshots/40-tests-vocareum-live-mac.png) (`pytest -m vocareum`: 6 passed, 1 skipped). [`troubleshooting/t03-docker-compose-port-8000-conflict.png`](screenshots/troubleshooting/t03-docker-compose-port-8000-conflict.png) shows the compose start failing on a busy port 8000 and succeeding after that process was stopped. The headless AppTest runs in `tests/test_app_flow.py` and the executed notebook are further evidence for this round.
 
 ## Tests
 
@@ -369,14 +371,14 @@ pytest -m "not vocareum and not neon"    # offline suite (no key, no database): 
 # live Neon memory (optional; writes test rows to the database in DATABASE_URL):
 pytest -m neon
 # live gpt-4o-mini tests (optional; needs OPENAI_API_KEY and OPENAI_BASE_URL):
-pytest -m vocareum
+pytest -m vocareum                       # 6 passed, 1 skipped (author's Mac, 2026-12-16, 283.58 s)
 # real MCP client over stdio / HTTP (see "MCP server"):
 python scripts/mcp_client_demo.py --live
 ```
 
 ### Values verified against
 
-Numbers for the 2026-12-15 round were checked against, on that date (UTC+4): the live run of [the final notebook](notebooks/BillCheck_Final_Capstone.ipynb) (`jupyter nbconvert --execute`, gpt-4o-mini via Vocareum, 0 cell errors, outputs scanned for secrets); `reports/llm_eval.json` from `python -m billcheck.llm_eval`; `pytest -m "not vocareum and not neon"` (153 passed, 2 skipped on Python 3.12.16 and 3.11.18); `pytest -m vocareum` (6 passed, 1 skipped); and `python scripts/mcp_client_demo.py` (stdio and HTTP, 14/14 checks each, live). Where each number comes from is listed in [FINAL_REPORT.md §6](docs/FINAL_REPORT.md#6-evaluation-limitations-and-risks). `dvc.lock` was not refreshed in this round (DVC is not installed on the build box).
+Numbers for the 2026-12-15 round were checked against, on that date (UTC+4): the live run of [the final notebook](notebooks/BillCheck_Final_Capstone.ipynb) (`jupyter nbconvert --execute`, gpt-4o-mini via Vocareum, 0 cell errors, outputs scanned for secrets); `reports/llm_eval.json` from `python -m billcheck.llm_eval`; `pytest -m "not vocareum and not neon"` (153 passed, 2 skipped on Python 3.12.16 and 3.11.18); `pytest -m vocareum` (6 passed, 1 skipped); and `python scripts/mcp_client_demo.py` (stdio and HTTP, 14/14 checks each, live). Where each number comes from is listed in [FINAL_REPORT.md §6](docs/FINAL_REPORT.md#6-evaluation-limitations-and-risks). `dvc.lock` was refreshed by the author's local `dvc repro` on 2026-12-16 (Mac). That run reproduced the classifier, statistics and drift reports (differences only in the 15th decimal place), but the live LLM sections of `reports/llm_eval.json` fell back to regex/template/heuristic because the LLM endpoint was not configured for Vocareum in that shell. The 2026-12-15 live `reports/llm_eval.json` (same code and parameters) was therefore kept and its hash written into `dvc.lock`. Re-run `dvc repro llm_eval` with `OPENAI_API_KEY` and `OPENAI_BASE_URL` set to refresh it.
 
 ## License
 

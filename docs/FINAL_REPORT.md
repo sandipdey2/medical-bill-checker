@@ -1,6 +1,6 @@
 # BillCheck: final project report
 
-**Medical Bill & Insurance Claim Checker** · Author: Sandip Dey · Final submission, 30 November 2026; updated 15 December 2026 (16 gpt-4o-mini features, real MCP client check)
+**Medical Bill & Insurance Claim Checker** · Author: Sandip Dey · Final submission, 30 November 2026; updated 15 December 2026 (16 gpt-4o-mini features, MCP client check) and 16 December 2026 (local run evidence: DVC, Prefect, Docker stack, live tests)
 
 - Live app: https://medical-bill-checker-sandip.streamlit.app
 - Repository: https://github.com/sandipdey2/medical-bill-checker
@@ -102,14 +102,7 @@ Four earlier course capstones are reused **at file level**. The reasons for inte
 | **P5: Generative MNIST** (MLP GAN) | Generative modeling for synthetic data | Not digit images. Template bills with planted issues (and an optional tiny NumPy MLP GAN over amount vectors) used **only** as end-to-end test inputs with known labels | `billcheck/synth.py`, `data/samples/synthetic_bills.json`, `billcheck/llm_eval.py` | Real patient bills cannot be used, so labeled synthetic bills are the only safe way to test extraction, flag recall and letter quality end to end |
 | **P6: Agentic RAG system** (LangGraph, guard, TF-IDF RAG, reviewer) | The orchestration, retrieval and safety pattern | LangGraph with an input guard, rules-first specialists running in parallel, TF-IDF retrieval over CMS/NCCI passages, and a reviewer with a grounding floor of 0.4 and a revision cap of 2 | `billcheck/agents.py`, `billcheck/safety.py`, `billcheck/rag.py`, `billcheck/reviewer.py` | Bills need cited, reviewable explanations, not free-form chat. The guard-then-reviewer pattern is what makes LLM writing safe here |
 
-The earlier **Integrative Healthcare Diagnostic System (IHDS)** capstone contributed design patterns, not code:
-- a safety gate before any LLM call;
-- a rule reviewer the writer cannot override;
-- numbers the LLM cannot change;
-- FastAPI plus Streamlit;
-- the MLOps and observability stack.
-
-BillCheck uses the LLM in far more places than IHDS (16 gpt-4o-mini features: extraction, self-consistency, query rewrite, critic, explanations, triage brief, HITL suggestion, letter, judge, patient summary, payer letter, chat, agent, vision intake, synthetic bills, evaluation judge), but still keeps all arithmetic in Python ([proposal.md §2](proposal.md#2-how-this-capstone-uses-the-llm-more-than-ihds)).
+**Project history (not an integrated project).** Before settling on bills I prototyped another healthcare idea (the Integrative Healthcare Diagnostic System). It is not one of the Projects 1–6 integrated here, and no code from it is used. BillCheck uses the LLM in many more places than that prototype did (16 gpt-4o-mini features: extraction, self-consistency, query rewrite, critic, explanations, triage brief, HITL suggestion, letter, judge, patient summary, payer letter, chat, agent, vision intake, synthetic bills, evaluation judge), but still keeps all arithmetic in Python ([proposal.md §2](proposal.md#2-how-this-capstone-uses-the-llm-more-than-ihds)).
 
 **Why integrate rather than bolt on.** Each piece answers a different question, and they feed one another:
 - **P6** orchestrates the review.
@@ -199,11 +192,11 @@ The live sections come from `python -m billcheck.llm_eval` with the key set (202
 **Software tests.**
 - 30 test files.
 - Offline, no API key or database, 2026-12-15 (`pytest -m "not vocareum and not neon"`): **153 passed, 2 skipped, 6 deselected** on Python 3.12 and the same on Python 3.11. This includes a mocked test for every LLM feature (`tests/test_llm_features_mocked.py`), a headless Streamlit AppTest of review → HITL approval → chat → agent (`tests/test_app_flow.py`) and a real stdio MCP client test (`tests/test_mcp_client_stdio.py`). `ruff check .` is clean.
-- Live gpt-4o-mini via Vocareum, 2026-12-15 (`pytest -m vocareum`): **6 passed, 1 skipped** (about 3 minutes).
+- Live gpt-4o-mini via Vocareum, 2026-12-15 (`pytest -m vocareum`): **6 passed, 1 skipped** (about 3 minutes); re-run by the author on his Mac on 2026-12-16 with the same result, 6 passed, 1 skipped in 283.58 s (`screenshots/40-tests-vocareum-live-mac.png`).
 - Real MCP client (`scripts/mcp_client_demo.py`, official SDK client): stdio offline 14/14, stdio live 14/14, streamable HTTP live 14/14 checks.
 - Headless Streamlit: `/_stcore/health` returned `ok` with no key and no database (Python 3.11); a live AppTest run showed every LLM section (triage brief, Pydantic AI critic, LLM explanations, LLM judge, HITL suggestion, extraction self-check, patient summary, payer letter, chat, agent) with no exception.
 
-**Operational verification (2026-11-30).**
+**Operational verification (2026-11-30 to 2026-12-16).**
 
 | What was verified | Evidence |
 | --- | --- |
@@ -214,8 +207,9 @@ The live sections come from `python -m billcheck.llm_eval` with the key set (202
 | Grafana Cloud Loki push and read-back, plus the metrics dashboard | `screenshots/39-obs-grafana-cloud-dashboard-buildbox.png` |
 | LangSmith: 3 traces with redacted content | `screenshots/31-obs-langsmith-project.png` |
 | Phoenix: 10 traces | `screenshots/36-obs-phoenix-projects.png` |
-| Docker stack (api, Loki, Alloy, Grafana) healthy | `screenshots/33-obs-docker-compose-healthy.png` |
-| Prefect: flow run completed | `reports/flow_run.json` (state `Completed`) |
+| Docker stack (api, Loki, Alloy, Grafana) healthy | `screenshots/33-obs-docker-compose-healthy.png` (2026-11-30); `screenshots/34-obs-docker-desktop-stack-running.png` and `screenshots/35-obs-docker-desktop-api-health-logs.png` (2026-12-16: 4 services running, `/health` 200 with JSON request logs); `screenshots/troubleshooting/t03-docker-compose-port-8000-conflict.png` (first start failed on a busy port 8000, second start 4/4) |
+| Prefect: flow `billcheck-mlops-pipeline` (deployment `weekly-local`) completed in 44 s, 8 of 8 task runs completed (2026-12-16) | `screenshots/22-mlops-prefect-dashboard.png`, `screenshots/23-mlops-prefect-flow-run.png` |
+| DVC pipeline: 8 stages (`dvc stage list`, 2026-12-16) | `screenshots/21-mlops-dvc-stage-list.png` |
 | DVC metrics and Evidently drift report (4 of 9 features drifted, share 0.444) | `screenshots/20-mlops-dvc-metrics.png`, `screenshots/dvcrun.png`, `screenshots/drift.png` |
 | Whole pipeline re-run step by step with outputs (live gpt-4o-mini, 2026-12-15, 0 cell errors) | `notebooks/BillCheck_Final_Capstone.ipynb` (and `.html`) |
 
@@ -296,7 +290,7 @@ The seven required sections in order, with a time budget that leaves one minute 
 | --- | --- | --- | --- |
 | 0:00–1:30 | 1. Industry context and problem | Price transparency law vs unreadable bills; users; no labeled overcharge data; what BillCheck will not do | Sample bill with a flagged line |
 | 1:30–4:00 | 2. Integrated system overview | One graph, three front doors (Streamlit, FastAPI, MCP); node-by-node; 16 bounded LLM features with validators and fallbacks (photo intake, chat, agent, HITL suggestion); locked table; 60-second live demo or screenshot | `docs/diagrams/02_agent_graph.png`, `screenshots/01-app-streamlit-cloud-llm.png` |
-| 4:00–5:30 | 3. Integration of prior capstones | P2 statistics, P3 classifier, P5 synthetic bills, P6 agentic RAG (+ IHDS patterns): what each contributes and why | Table from §3 |
+| 4:00–5:30 | 3. Integration of prior capstones | P2 statistics, P3 classifier, P5 synthetic bills, P6 agentic RAG: what each contributes and why | Table from §3 |
 | 5:30–7:30 | 4. Technical decisions and tradeoffs | Rules vs model for flags; robust z; real CMS label and state split; recall-oriented threshold; gpt-4o-mini constraint; in-process Streamlit; direct tool calls vs MCP; Neon memory vs SQLite / in-memory | Table from §4 |
 | 7:30–9:30 | 5. Ethics and responsible AI | Misleading claims, hallucinated numbers, PHI, misuse, geographic bias, each with the safeguard in code | `docs/diagrams/07_safety_layers.png` |
 | 9:30–12:30 | 6. Evaluation, limitations, risks | Held-out metrics and what precision 0.153 means; synthetic e2e results; failure cases (silent fallback fixed, 0-line parse, free-text PHI, calibration, drift); MLOps and monitoring evidence | `reports/confusion_matrix.png`, Grafana dashboard screenshot |

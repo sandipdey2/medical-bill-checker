@@ -20,7 +20,7 @@ The synthesis paper is submitted as [module_summary.pdf](../module_summary.pdf) 
 | Application UI / API | `app.py`, `billcheck/api.py`, `billcheck/mcp_server.py` | Streamlit in-process graph; optional FastAPI; optional MCP server (stdio / streamable HTTP, 10 tools, checked with the official SDK client) exposing the same graph and tools; photo tab, bill chat and agent in the app |
 | Synthesis paper | `module_summary.pdf`, `docs/module_summary.md`, `scripts/build_module_summary.py` | Seven-section paper with in-text citations and an APA 7 reference list; numbers copied from the final report |
 | Reproducible pipeline | `dvc.yaml`, `params.yaml`, `billcheck/mlops/` | Local DVC stages and an optional Prefect flow |
-| Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose stack (api, Loki, Alloy, Grafana) verified healthy on macOS Docker Desktop on 2026-11-30 |
+| Monitoring | `billcheck/logging_config.py`, `billcheck/loki_push.py`, `monitoring/`, `docker-compose.monitoring.yml` | JSON logs pushed to Grafana Cloud Loki; metrics dashboard JSON; verified 2026-11-30 (see ARCHITECTURE 6.1). Compose stack (api, Loki, Alloy, Grafana) verified healthy on macOS Docker Desktop on 2026-11-30 and running again on 2026-12-16 (`screenshots/34-obs-docker-desktop-stack-running.png`) |
 | Privacy and safety | `billcheck/safety.py`, `reviewer.py`, tests | Redaction, injection/scope block, forbidden phrases, no PHI in the repo |
 | Cloud deploy | `app.py`, `requirements.txt`, `.streamlit/`, `.python-version`, `runtime.txt`, README deploy section | Lean deps, secrets fallback, template mode without a key |
 
@@ -81,6 +81,6 @@ The synthesis paper is submitted as [module_summary.pdf](../module_summary.pdf) 
 - Text-based PDFs, or a photo/scan read by gpt-4o-mini vision when the user opts in and a key is set; there is no dedicated OCR engine.
 - The LLM, when used, is gpt-4o-mini only.
 - CPT descriptors are not redistributed.
-- The Docker Compose monitoring stack was verified on the author's Mac (Docker Desktop) on 2026-11-30; it is a localhost demo, not a production deployment.
+- The Docker Compose monitoring stack was verified on the author's Mac (Docker Desktop) on 2026-11-30 and again on 2026-12-16 (`screenshots/34-obs-docker-desktop-stack-running.png`); it is a localhost demo, not a production deployment.
 - Streamlit Community Cloud and a Vocareum key must be configured by the author at deploy time.
 - A prior reviewer penalized overclaiming; this file describes only implemented behavior.
