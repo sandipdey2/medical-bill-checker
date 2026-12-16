@@ -1,6 +1,6 @@
 # Screenshots
 
-Evidence that BillCheck runs end to end. Captured 2026-11-30 on the author's MacBook Air ("Mac") unless marked "build box" (the Linux machine used to build and verify the project).
+Evidence that BillCheck runs end to end. Captured 2026-11-30 to 2026-12-16 on the author's MacBook Air ("Mac") unless marked "build box" (the Linux machine used to build and verify the project).
 
 02-07 are the author's captures of the deployed Streamlit Cloud app on 2026-12-15, with the 16-feature UI (router, critic, human-in-the-loop, judge, patient summary, agent sidebar), in app flow order. 01 is kept because it shows the top of the page (bill input and line review table), which 02-07 do not. 21-23, 34, 35, 40, 41 and troubleshooting/t03 are the author's local run on his Mac on 2026-12-16 (Asia/Dubai): the DVC stage list, a completed Prefect flow run, the Docker Compose monitoring stack and the live gpt-4o-mini test suite.
 All bills shown are fictional demo bills; no real patient data. Browser bookmark bars are blurred. Images are downscaled to 1600 px wide.
